@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Tiny Tally tests</title>
+<body style="font: 15px system-ui; margin: 24px">
+<h1 id="summary">Running…</h1>
+<ul id="out"></ul>
+<script type="module">
+import * as L from './js/logic.js';
+import { openDb } from './js/db.js';
+import { toBackup, parseBackup } from './js/backup.js';
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const eq = (a, b) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
+};
+const at = (d, h, m = 0) => new Date(2026, 0, d, h, m).getTime();
+let n = 0;
+const ev = (type, start, f = {}) => ({ id: `e${++n}`, type, start, end: null, updatedAt: start, ...f });
+const bottle = (start, amountMl = 90) => ev('bottle', start, { amountMl });
+const nurse = (start, min, side = 'L') => ev('nursing', start, { side, end: min === null ? null : start + min * L.MIN });
+const diaper = (start, wet, dirty) => ev('diaper', start, { wet, dirty });
+const NOW = at(20, 12);
+
+test('switching sides is one feed, a later feed is another', () => {
+  const list = [nurse(at(5, 8), 10, 'L'), nurse(at(5, 8, 11), 10, 'R'), nurse(at(5, 11), 10, 'L')];
+  eq(L.feedSessions(list).length, 2);
+  eq(L.dayTotals(list, at(5, 12), NOW).feeds, 2);
+});
+test('a bottle right after nursing is its own feed', () =>
+  eq(L.feedSessions([nurse(at(5, 8), 10), bottle(at(5, 8, 12))]).length, 2));
+test('daily totals', () => {
+  const list = [bottle(at(5, 1), 60), bottle(at(5, 9), 90), nurse(at(5, 12), 20),
+    diaper(at(5, 3), true, false), diaper(at(5, 4), true, true), bottle(at(6, 1), 500)];
+  eq(L.dayTotals(list, at(5, 23), NOW), { feeds: 3, ml: 150, nursingMs: 20 * L.MIN, wet: 2, dirty: 1 });
+});
+test('a feed over midnight counts on the day it started', () => {
+  const list = [nurse(at(5, 23, 50), 30)];
+  eq(L.dayTotals(list, at(5, 12), NOW).feeds, 1);
+  eq(L.dayTotals(list, at(6, 12), NOW).feeds, 0);
+});
+test('groups newest first', () => {
+  const a = bottle(at(5, 8)), b = bottle(at(6, 8)), c = bottle(at(6, 9));
+  eq(L.groupByDay([a, b, c]).map((g) => g.events.map((e) => e.id)), [[c.id, b.id], [a.id]]);
+});
+test('next side alternates', () => {
+  eq(L.nextSide([]), null);
+  eq(L.nextSide([nurse(at(5, 9), 5, 'R'), nurse(at(5, 8), 5, 'L')]), 'L');
+});
+test('validation', () => {
+  eq(L.validate(bottle(at(5, 8)), NOW), null);
+  for (const bad of [bottle(at(5, 8), 0), bottle(at(5, 8), NaN), bottle(at(5, 8), 501), bottle(NOW + L.HOUR),
+    diaper(at(5, 8), false, false), ev('weight', at(5, 8), { grams: 42 }), ev('weight', at(5, 8), { grams: NaN }),
+    nurse(at(5, 8), 0), nurse(at(5, 8), 400), nurse(NOW - L.MIN, 30), bottle(NaN), ev('x', at(5, 8))]) {
+    if (!L.validate(bad, NOW)) throw new Error(`accepted ${JSON.stringify(bad)}`);
+  }
+});
+test('weight parsing', () => {
+  eq(['4.25', '4,25', '4', '.9', '3.456'].map(L.parseKg), [4250, 4250, 4000, 900, 3456]);
+  eq(['', 'abc', '4.2.5', '-4', '.'].map((s) => Number.isNaN(L.parseKg(s))), [true, true, true, true, true]);
+  eq([L.formatKg(4250), L.formatKg(3456)], ['4.25', '3.456']);
+});
+test('durations', () => {
+  eq([L.formatDuration(5 * L.MIN), L.formatDuration(L.HOUR), L.formatDuration(125 * L.MIN)], ['5 min', '1 h', '2 h 5 min']);
+  eq([L.formatClock(247000), L.formatClock(3847000)], ['4:07', '1:04:07']);
+  eq([L.formatAgo(1000), L.formatAgo(3 * L.DAY)], ['Just now', '3 days ago']);
+});
+test('local input round trip', () => eq(new Date(L.toLocalInput(at(5, 3, 7))).getTime(), at(5, 3, 7)));
+test('import restores everything, and twice adds nothing', () => {
+  const list = [bottle(at(5, 8)), nurse(at(5, 9), 10), diaper(at(5, 10), true, true),
+    ev('weight', at(5, 11), { grams: 4100 }), nurse(at(5, 12), 600)];
+  const raw = parseBackup(toBackup(list));
+  const first = L.mergeImport([], raw, NOW);
+  eq(first.added, 5);
+  const sort = (xs) => xs.map((e) => JSON.stringify(Object.entries(e).sort()));
+  eq(sort(first.put), sort(list));
+  eq(L.mergeImport(first.put, raw, NOW).put, []);
+});
+test('import keeps the newer copy', () => {
+  const old = bottle(at(5, 8), 60);
+  const newer = { ...old, amountMl: 120, updatedAt: old.updatedAt + 1 };
+  eq(L.mergeImport([old], [newer], NOW).put[0].amountMl, 120);
+  eq(L.mergeImport([newer], [old], NOW).put, []);
+});
+test('import rejects bad entries and never adds a second timer', () => {
+  const r = L.mergeImport([nurse(at(5, 8), null)], [nurse(at(5, 9), null), null, { id: '<img>', type: 'bottle' },
+    { ...bottle(at(5, 8)), amountMl: '<b>' }], NOW);
+  eq([r.put.length, r.invalid], [0, 3]);
+});
+test('foreign files are refused', () => {
+  for (const text of ['nope', '[]', 'null', '{"events":[]}']) {
+    let failed = false;
+    try { parseBackup(text); } catch { failed = true; }
+    if (!failed) throw new Error(`accepted ${text}`);
+  }
+});
+test('database saves, sorts, updates and deletes', async () => {
+  const name = `tiny-tally-test-${Date.now()}`;
+  const db = await openDb(name);
+  const a = bottle(at(6, 8)), b = bottle(at(5, 8));
+  await db.apply({ put: [a, b] });
+  eq((await db.all()).map((e) => e.id), [b.id, a.id]);
+  await db.apply({ put: [{ ...b, amountMl: 33 }], del: [a.id] });
+  eq((await db.all()).map((e) => e.amountMl), [33]);
+  db.close();
+  indexedDB.deleteDatabase(name);
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  const li = document.createElement('li');
+  try { await fn(); li.textContent = `pass: ${name}`; } catch (err) {
+    failed++; li.textContent = `FAIL: ${name}: ${err.message}`; li.style.color = 'crimson';
+  }
+  document.querySelector('#out').append(li);
+}
+document.querySelector('#summary').textContent = `${tests.length - failed} of ${tests.length} passed`;
+</script>
+</body>
+</html>
