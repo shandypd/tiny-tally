@@ -23,6 +23,8 @@
     <button data-nav="settings">Settings</button>
   </nav>
   <dialog id="sheet"></dialog>
+  <!-- Outside the views, so a redraw while the file picker is open cannot drop the chosen file. -->
+  <input type="file" id="file" accept=".json,.txt,application/json,text/plain" hidden>
   <noscript>Tiny Tally needs JavaScript.</noscript>
   <script type="module" src="js/app.js"></script>
 </body>

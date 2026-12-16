@@ -13,6 +13,8 @@ export const isRunning = (e) => e.type === 'nursing' && e.end === null;
 export const runningTimer = (events) => events.find(isRunning) || null;
 export const otherSide = (side) => (side === 'L' ? 'R' : 'L');
 export const sideName = (side) => (side === 'L' ? 'Left' : 'Right');
+export const MILKS = { breast: 'Breast milk', formula: 'Formula' };
+export const PUMP_SIDES = { B: 'Both', L: 'Left', R: 'Right' };
 
 const byStart = (a, b) => a.start - b.start;
 
@@ -60,6 +62,8 @@ export function dayTotals(events, ts, now = Date.now()) {
   return {
     feeds: feedSessions(events).filter((s) => dayStart(s.start) === day).length,
     ml: sum(mine.filter((e) => e.type === 'bottle'), (e) => e.amountMl),
+    formulaMl: sum(mine.filter((e) => e.type === 'bottle' && e.milk === 'formula'), (e) => e.amountMl),
+    pumpedMl: sum(mine.filter((e) => e.type === 'pump'), (e) => e.amountMl),
     nursingMs: sum(mine.filter((e) => e.type === 'nursing'), (e) => (e.end ?? now) - e.start),
     wet: mine.filter((e) => e.type === 'diaper' && e.wet).length,
     dirty: mine.filter((e) => e.type === 'diaper' && e.dirty).length,
@@ -81,10 +85,13 @@ export function groupByDay(events) {
 export function validate(e, now = Date.now()) {
   if (!Number.isFinite(e.start)) return 'Enter a date and time.';
   if (e.start > now + MIN) return 'The time is in the future.';
-  if (e.type === 'bottle') {
+  if (e.type === 'bottle' || e.type === 'pump') {
     if (!Number.isInteger(e.amountMl) || e.amountMl < 1 || e.amountMl > 500) {
       return 'Enter an amount from 1 to 500 ml.';
     }
+    // Bottles logged before milk types existed have none, and stay valid.
+    if (e.type === 'bottle' && e.milk !== undefined && !Object.hasOwn(MILKS, e.milk)) return 'Choose a milk type.';
+    if (e.type === 'pump' && !Object.hasOwn(PUMP_SIDES, e.side)) return 'Choose a side.';
   } else if (e.type === 'nursing') {
     if (e.side !== 'L' && e.side !== 'R') return 'Choose a side.';
     if (e.end !== null) {
@@ -156,7 +163,11 @@ export function cleanEvent(raw, now = Date.now()) {
   if (typeof raw.id !== 'string' || !/^[\w-]{1,64}$/.test(raw.id)) return null;
   if (!Number.isFinite(raw.updatedAt)) return null;
   const e = { id: raw.id, type: raw.type, start: raw.start, end: null, updatedAt: raw.updatedAt };
-  if (raw.type === 'bottle') e.amountMl = raw.amountMl;
+  if (raw.type === 'bottle') {
+    e.amountMl = raw.amountMl;
+    if (raw.milk !== undefined) e.milk = raw.milk;
+  }
+  if (raw.type === 'pump') { e.amountMl = raw.amountMl; e.side = raw.side; }
   if (raw.type === 'diaper') { e.wet = raw.wet === true; e.dirty = raw.dirty === true; }
   if (raw.type === 'weight') e.grams = raw.grams;
   if (raw.type === 'nursing') { e.side = raw.side; e.end = raw.end ?? null; }

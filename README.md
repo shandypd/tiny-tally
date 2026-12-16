@@ -1,6 +1,6 @@
 # Tiny Tally
 
-A quick, private baby log for feeds, diapers and weight. It is a web app that you add to
+A quick, private baby log for feeds, pumping, diapers and weight. It is a web app that you add to
 your phone's home screen. It works offline, and entries stay on the phone.
 
 ## Run locally
@@ -21,8 +21,10 @@ after deploying.
 
 Entries are tied to that address. Export a backup before renaming or moving the site.
 
-**Every release:** change `VERSION` in `sw.js`, otherwise phones keep the old files. An update
-is downloaded on one launch and used from the next.
+**Every release:** change `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` to the same new
+number, otherwise phones keep the old files. `tests.html` checks that they match. The app looks
+for updates when it is opened or returned to, then shows "Update ready" on Home. Without a tap
+on Reload, the new version is used from the next launch.
 
 ## Install on the phone
 

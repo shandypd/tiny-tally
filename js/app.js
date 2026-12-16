@@ -2,10 +2,12 @@ import { openDb } from './db.js';
 import { exportBackup, parseBackup } from './backup.js';
 import * as L from './logic.js';
 
+// Must match VERSION in sw.js; tests.html checks this.
+const APP_VERSION = '2';
 const PRESETS = [30, 60, 90, 120, 150, 180];
 const BACKUP_EVERY = 7 * L.DAY;
-const TYPES = { bottle: 'Bottle', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
-const ICONS = { bottle: '🍼', nursing: '🤱', diaper: '💧', weight: '⚖️' };
+const TYPES = { bottle: 'Bottle', pump: 'Pump', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
+const ICONS = { bottle: '🍼', pump: '🥛', nursing: '🤱', diaper: '💧', weight: '⚖️' };
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
@@ -20,6 +22,7 @@ let lockedUntil = 0;
 let toastTimer;
 let pendingUndo = null;
 let installPrompt = null;
+let updateReady = false;
 
 // ---------- Formatting ----------
 
@@ -39,7 +42,8 @@ const nursingLength = (e) => (e.end === null ? 'running'
   : e.end - e.start < L.MIN ? 'under 1 min' : L.formatDuration(e.end - e.start));
 
 function describe(e) {
-  if (e.type === 'bottle') return `Bottle, ${e.amountMl} ml`;
+  if (e.type === 'bottle') return `Bottle, ${e.amountMl} ml${e.milk ? ` ${L.MILKS[e.milk].toLowerCase()}` : ''}`;
+  if (e.type === 'pump') return `Pumped ${e.amountMl} ml, ${e.side === 'B' ? 'both sides' : `${L.sideName(e.side).toLowerCase()} side`}`;
   if (e.type === 'nursing') {
     return `${L.sideName(e.side)} side, ${nursingLength(e)}`;
   }
@@ -52,8 +56,9 @@ const icon = (e) => (e.type === 'diaper' && e.dirty ? '💩' : ICONS[e.type]);
 function totalsText(t) {
   const parts = [];
   if (t.feeds) parts.push(`${t.feeds} ${t.feeds === 1 ? 'feed' : 'feeds'}`);
-  if (t.ml) parts.push(`${t.ml} ml`);
+  if (t.ml) parts.push(`${t.ml} ml${t.formulaMl ? ` (${t.formulaMl} formula)` : ''}`);
   if (t.nursingMs) parts.push(`${L.formatDuration(t.nursingMs)} nursing`);
+  if (t.pumpedMl) parts.push(`${t.pumpedMl} ml pumped`);
   if (t.wet) parts.push(`${t.wet} wet`);
   if (t.dirty) parts.push(`${t.dirty} dirty`);
   return parts.join(' · ');
@@ -133,6 +138,10 @@ const isInstalled = () => matchMedia('(display-mode: standalone)').matches || na
 const lastBackup = () => Number(localStorage.getItem('lastBackup')) || 0;
 
 function notice() {
+  if (updateReady) {
+    return `<div class="card notice"><p>Update ready.</p>
+      <button data-act="reload">Reload</button></div>`;
+  }
   if (!isInstalled() && !sessionStorage.getItem('hideInstall')) {
     return `<div class="card notice"><p>Install first, then start logging.</p>
       <button data-act="${installPrompt ? 'install' : 'how-to-install'}">${installPrompt ? 'Install' : 'How?'}</button>
@@ -152,12 +161,12 @@ function statusHtml() {
   const t = L.dayTotals(events, now, now);
   const running = L.runningTimer(events);
   const feedDetail = session && (session.type === 'bottle'
-    ? `${time(session.start)} · Bottle, ${session.events[0].amountMl} ml`
+    ? `${time(session.start)} · ${describe(session.events[0])}`
     : `${time(session.start)} · ${session.events.map(describe).slice(-2).join(' · ')}`);
   return `
     <div class="card"><p class="muted">Last feed</p>
       <p class="big">${running ? 'Nursing now' : session ? L.formatAgo(now - session.start) : 'None yet'}</p>
-      ${session ? `<p class="muted">${feedDetail}</p>` : ''}</div>
+      ${session ? `<p class="muted detail">${feedDetail}</p>` : ''}</div>
     <div class="card"><p class="muted">Last diaper</p>
       <p class="big">${diaper ? L.formatAgo(now - diaper.start) : 'None yet'}</p>
       ${diaper ? `<p class="muted">${time(diaper.start)} · ${diaperName(diaper)}</p>` : ''}</div>
@@ -165,6 +174,7 @@ function statusHtml() {
       <div><dt>feeds today</dt><dd>${t.feeds}</dd></div>
       <div><dt>bottle</dt><dd>${t.ml} ml</dd></div>
       <div><dt>nursing</dt><dd>${L.formatDuration(t.nursingMs)}</dd></div>
+      <div><dt>pumped</dt><dd>${t.pumpedMl} ml</dd></div>
       <div><dt>wet</dt><dd>${t.wet}</dd></div>
       <div><dt>dirty</dt><dd>${t.dirty}</dd></div></dl></div>`;
 }
@@ -188,7 +198,8 @@ function homeHtml() {
       <p class="label">Nursing</p>
       <div class="row">${nurseButton('L')}${nurseButton('R')}</div>
       <div class="row">
-        <button class="act wide bottle" data-act="bottle">🍼 Bottle</button>
+        <button class="act bottle" data-act="bottle">Bottle</button>
+        <button class="act pump" data-act="pump">Pump</button>
         <button class="act weight" data-act="weight">Weight</button></div>
       <p class="label">Diaper</p>
       <div class="row">
@@ -227,9 +238,11 @@ function settingsHtml() {
       <p class="muted">Your log is stored only on this device. Save a copy somewhere else regularly.</p>
       <p class="muted">Last backup: ${last ? `${date(last)}, ${time(last)}` : 'never'}. Entries: ${events.length}.</p>
       <button class="primary" data-act="export">Export backup</button>
-      <button data-act="import">Import backup</button>
-      <input type="file" id="file" accept=".json,.txt,application/json,text/plain" hidden></section>
-    <section class="card"><h2>Install</h2>${installHtml()}</section></div>`;
+      <button data-act="import">Import backup</button></section>
+    <section class="card"><h2>Install</h2>${installHtml()}</section>
+    <section class="card"><h2>Version</h2>
+      <p class="muted">Version ${APP_VERSION}. ${updateReady ? 'A newer version is ready.' : 'Updates download automatically.'}</p>
+      ${updateReady ? '<button class="primary" data-act="reload">Reload to update</button>' : ''}</section></div>`;
 }
 
 function render() {
@@ -334,16 +347,26 @@ function openSheet(title, body) {
 
 const closeSheet = () => { if (sheet.open) sheet.close(); };
 
-function openBottle() {
-  const last = L.latest(events, (e) => e.type === 'bottle')?.amountMl;
-  openSheet('Bottle', `<div class="stack">
-    <div class="presets">${PRESETS.map((ml) => `<button data-act="save-bottle" data-ml="${ml}"
+/** The sheet for Bottle and Pump: one optional choice, then an amount, which saves. */
+function openAmount(type) {
+  const previous = L.latest(events, (e) => e.type === type);
+  const last = previous?.amountMl;
+  const choice = type === 'bottle'
+    ? radios('choice', Object.entries(L.MILKS), 'breast')
+    : radios('choice', Object.entries(L.PUMP_SIDES), previous?.side ?? 'B');
+  openSheet(TYPES[type], `<div class="stack">${choice}
+    <div class="presets ${type}">${PRESETS.map((ml) => `<button data-act="save-amount" data-type="${type}" data-ml="${ml}"
       class="${ml === last ? 'last' : ''}">${ml} ml${ml === last ? '<small>Last</small>' : ''}</button>`).join('')}</div>
-    <form class="inline" data-form="bottle"><label class="field">Other amount (ml)
+    <form class="inline" data-form="${type}"><label class="field">Other amount (ml)
       <input name="ml" inputmode="numeric" autocomplete="off"
         value="${last && !PRESETS.includes(last) ? last : ''}"></label>
       <button class="primary">Save</button></form>
     <p class="error" role="alert"></p></div>`);
+}
+
+function makeAmount(type, amountMl) {
+  const choice = $('[name=choice]:checked', sheet).value;
+  return make(type, { amountMl, [type === 'bottle' ? 'milk' : 'side']: choice });
 }
 
 function openWeight() {
@@ -359,8 +382,10 @@ const radios = (name, options, value) => `<fieldset class="chips">${options.map(
   `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}>${label}</label>`).join('')}</fieldset>`;
 
 function fieldsHtml(e) {
-  if (e.type === 'bottle') {
-    return `<label class="field">Amount (ml)<input name="ml" inputmode="numeric" autocomplete="off" value="${e.amountMl}"></label>`;
+  if (e.type === 'bottle' || e.type === 'pump') {
+    const choice = e.type === 'bottle'
+      ? radios('milk', Object.entries(L.MILKS), e.milk) : radios('side', Object.entries(L.PUMP_SIDES), e.side);
+    return `${choice}<label class="field">Amount (ml)<input name="ml" inputmode="numeric" autocomplete="off" value="${e.amountMl}"></label>`;
   }
   if (e.type === 'nursing') {
     const minutes = e.end === null
@@ -397,8 +422,10 @@ function openEdit(entry, hint = '', isNew = false) {
 }
 
 function blank(type, start) {
+  const previous = L.latest(events, (e) => e.type === type);
   const fields = {
-    bottle: { amountMl: L.latest(events, (e) => e.type === 'bottle')?.amountMl ?? 90 },
+    bottle: { amountMl: previous?.amountMl ?? 90, milk: 'breast' },
+    pump: { amountMl: previous?.amountMl ?? 90, side: previous?.side ?? 'B' },
     nursing: { side: L.nextSide(events) || 'L', end: start + 15 * L.MIN },
     diaper: { wet: true, dirty: false },
     weight: { grams: 0 },
@@ -415,7 +442,9 @@ function readEdit(form) {
   const e = { ...entry, updatedAt: Date.now() };
   // The input has minute precision; keep the exact time when it was not touched.
   if (data.get('start') !== L.toLocalInput(entry.start)) e.start = new Date(data.get('start')).getTime();
-  if (e.type === 'bottle') e.amountMl = wholeNumber(data.get('ml'));
+  if (e.type === 'bottle' || e.type === 'pump') e.amountMl = wholeNumber(data.get('ml'));
+  if (e.type === 'bottle' && data.get('milk')) e.milk = data.get('milk');
+  if (e.type === 'pump') e.side = data.get('side');
   if (e.type === 'weight') e.grams = L.parseKg(data.get('kg'));
   if (e.type === 'diaper') Object.assign(e, diaperFields(data.get('kind')));
   if (e.type === 'nursing') {
@@ -433,7 +462,7 @@ function readEdit(form) {
 async function saveForm(form) {
   const kind = form.dataset.form;
   let e;
-  if (kind === 'bottle') e = make('bottle', { amountMl: wholeNumber(form.elements.ml.value) });
+  if (kind === 'bottle' || kind === 'pump') e = makeAmount(kind, wholeNumber(form.elements.ml.value));
   else if (kind === 'weight') e = make('weight', { grams: L.parseKg(form.elements.kg.value) });
   else e = readEdit(form);
   const problem = L.validate(e);
@@ -487,11 +516,12 @@ const actions = {
     const e = make('diaper', diaperFields(d.kind));
     return commit({ put: [e] }, `Saved: ${describe(e)}`, e.id);
   }),
-  'save-bottle': once(async (d) => {
-    const e = make('bottle', { amountMl: Number(d.ml) });
+  'save-amount': once(async (d) => {
+    const e = makeAmount(d.type, Number(d.ml));
     if (await commit({ put: [e] }, `Saved: ${describe(e)}`, e.id)) closeSheet();
   }),
-  bottle: once(openBottle),
+  bottle: once(() => openAmount('bottle')),
+  pump: once(() => openAmount('pump')),
   weight: once(openWeight),
   undo: undoLast,
   edit: (d) => { const e = events.find((x) => x.id === d.id); if (e) openEdit(e); },
@@ -510,6 +540,7 @@ const actions = {
   export: doExport,
   import: () => $('#file').click(),
   install,
+  reload: () => location.reload(),
   'how-to-install': () => go('settings'),
   'hide-install': () => { sessionStorage.setItem('hideInstall', '1'); render(); },
 };
@@ -549,11 +580,35 @@ addEventListener('appinstalled', () => { installPrompt = null; if (db) render();
 // Returning to the app: pick up the current time and anything saved in another tab.
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !db) return;
+  checkForUpdate();
   events = await db.all();
   if (!sheet.open) render();
 });
 
+// ---------- Updates ----------
+
+// sw.js downloads a new version and takes over on its own; this page keeps running the
+// old code until it is reloaded, by the user now or at the next launch.
+function watchForUpdates() {
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  let controlled = !!workers.controller;
+  workers.addEventListener('controllerchange', () => {
+    // The first takeover after installing is not an update.
+    if (controlled) { updateReady = true; if (db) render(); }
+    controlled = true;
+  });
+  workers.register('sw.js').catch((err) => console.warn('Offline mode unavailable', err));
+}
+
+async function checkForUpdate() {
+  try {
+    await (await navigator.serviceWorker?.getRegistration())?.update();
+  } catch { /* Offline: try again next time. */ }
+}
+
 async function main() {
+  watchForUpdates();
   try {
     db = await openDb();
     events = await db.all();
@@ -565,7 +620,6 @@ async function main() {
   render();
   setInterval(tick, 1000);
   navigator.storage?.persist?.().catch(() => {});
-  navigator.serviceWorker?.register('sw.js').catch((err) => console.warn('Offline mode unavailable', err));
 }
 
 main();

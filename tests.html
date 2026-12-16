@@ -18,7 +18,8 @@ const eq = (a, b) => {
 const at = (d, h, m = 0) => new Date(2026, 0, d, h, m).getTime();
 let n = 0;
 const ev = (type, start, f = {}) => ({ id: `e${++n}`, type, start, end: null, updatedAt: start, ...f });
-const bottle = (start, amountMl = 90) => ev('bottle', start, { amountMl });
+const bottle = (start, amountMl = 90, milk) => ev('bottle', start, milk ? { amountMl, milk } : { amountMl });
+const pump = (start, amountMl = 90, side = 'B') => ev('pump', start, { amountMl, side });
 const nurse = (start, min, side = 'L') => ev('nursing', start, { side, end: min === null ? null : start + min * L.MIN });
 const diaper = (start, wet, dirty) => ev('diaper', start, { wet, dirty });
 const NOW = at(20, 12);
@@ -33,7 +34,20 @@ test('a bottle right after nursing is its own feed', () =>
 test('daily totals', () => {
   const list = [bottle(at(5, 1), 60), bottle(at(5, 9), 90), nurse(at(5, 12), 20),
     diaper(at(5, 3), true, false), diaper(at(5, 4), true, true), bottle(at(6, 1), 500)];
-  eq(L.dayTotals(list, at(5, 23), NOW), { feeds: 3, ml: 150, nursingMs: 20 * L.MIN, wet: 2, dirty: 1 });
+  eq(L.dayTotals(list, at(5, 23), NOW), { feeds: 3, ml: 150, formulaMl: 0, pumpedMl: 0, nursingMs: 20 * L.MIN, wet: 2, dirty: 1 });
+});
+test('pumping is not a feed and does not change the next side', () => {
+  const list = [nurse(at(5, 8), 10, 'L'), pump(at(5, 9), 80, 'R'), bottle(at(5, 10), 60, 'formula'), bottle(at(5, 11), 90, 'breast')];
+  const t = L.dayTotals(list, at(5, 12), NOW);
+  eq([t.feeds, t.ml, t.formulaMl, t.pumpedMl], [3, 150, 60, 80]);
+  eq(L.nextSide(list), 'R');
+});
+test('pumping between two sides keeps them one feed', () =>
+  eq(L.feedSessions([nurse(at(5, 8), 10, 'L'), pump(at(5, 8, 11)), nurse(at(5, 8, 15), 10, 'R')]).length, 1));
+test('milk type and pump side are checked', () => {
+  eq([bottle(at(5, 8)), bottle(at(5, 8), 90, 'formula'), pump(at(5, 8))].map((e) => L.validate(e, NOW)), [null, null, null]);
+  eq([bottle(at(5, 8), 90, '<b>'), bottle(at(5, 8), 90, 'toString'), pump(at(5, 8), 90, 'X'), pump(at(5, 8), 0)]
+    .map((e) => L.cleanEvent(e, NOW)), [null, null, null, null]);
 });
 test('a feed over midnight counts on the day it started', () => {
   const list = [nurse(at(5, 23, 50), 30)];
@@ -69,10 +83,11 @@ test('durations', () => {
 test('local input round trip', () => eq(new Date(L.toLocalInput(at(5, 3, 7))).getTime(), at(5, 3, 7)));
 test('import restores everything, and twice adds nothing', () => {
   const list = [bottle(at(5, 8)), nurse(at(5, 9), 10), diaper(at(5, 10), true, true),
-    ev('weight', at(5, 11), { grams: 4100 }), nurse(at(5, 12), 600)];
+    ev('weight', at(5, 11), { grams: 4100 }), nurse(at(5, 12), 600),
+    bottle(at(5, 13), 70, 'formula'), pump(at(5, 14), 110, 'L')];
   const raw = parseBackup(toBackup(list));
   const first = L.mergeImport([], raw, NOW);
-  eq(first.added, 5);
+  eq(first.added, 7);
   const sort = (xs) => xs.map((e) => JSON.stringify(Object.entries(e).sort()));
   eq(sort(first.put), sort(list));
   eq(L.mergeImport(first.put, raw, NOW).put, []);
@@ -94,6 +109,11 @@ test('foreign files are refused', () => {
     try { parseBackup(text); } catch { failed = true; }
     if (!failed) throw new Error(`accepted ${text}`);
   }
+});
+test('app and service worker versions match', async () => {
+  const read = async (file, name) =>
+    (await (await fetch(file, { cache: 'reload' })).text()).match(new RegExp(`const ${name} = '([^']+)'`))[1];
+  eq(await read('js/app.js', 'APP_VERSION'), await read('sw.js', 'VERSION'));
 });
 test('database saves, sorts, updates and deletes', async () => {
   const name = `tiny-tally-test-${Date.now()}`;
