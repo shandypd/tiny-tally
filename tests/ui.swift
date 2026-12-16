@@ -105,6 +105,25 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       await tap('[data-act=bottle]'); eq($('[name=choice]:checked').value, 'breast');
       """)
     await shot("bottle")
+    await check("quick taps count, a double tap on Bottle does not save", """
+      await tap('[data-act=close]'); const b = $('[data-act=bottle]');
+      b.click(); await nap(150); $('[data-ml="30"]').click(); await nap(400); eq($('#sheet').open, true);
+      await tap('[data-act=close]'); b.click(); await nap(400); $('[data-ml="60"]').click(); await nap(800);
+      has('#toast', '60 ml breast milk'); await tap('[data-act=undo]'); await tap('[data-act=bottle]');
+      """)
+    await check("saves after the phone drops the database connection", """
+      await tap('[data-act=close]'); const real = IDBDatabase.prototype.transaction; let db;
+      IDBDatabase.prototype.transaction = function (...a) { db = this; return real.apply(this, a); };
+      await tap('[data-kind=wet]'); db.close(); await tap('[data-kind=dirty]');
+      IDBDatabase.prototype.transaction = real;
+      has('#toast', 'Dirty diaper'); await tap('[data-act=undo]'); await tap('[data-act=bottle]');
+      """)
+    await check("a failed save is shown inside the sheet", """
+      const real = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = () => { throw new Error('test'); };
+      await tap('[data-ml="60"]'); IDBDatabase.prototype.transaction = real;
+      eq($('#sheet').open, true); has('.error', 'Not saved'); errs.length = 0;
+      """)
     await check("pump: two taps, not a feed, remembers side", """
       await tap('[data-act=close]'); await tap('[data-act=pump]'); pick('choice', 'L'); await tap('[data-ml="120"]');
       has('#toast', 'Pumped 120 ml, left side'); has('#status', 'feeds today 2'); has('#status', 'pumped 120 ml');

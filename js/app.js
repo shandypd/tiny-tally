@@ -3,7 +3,7 @@ import { exportBackup, parseBackup } from './backup.js';
 import * as L from './logic.js';
 
 // Must match VERSION in sw.js; tests.html checks this.
-const APP_VERSION = '2';
+const APP_VERSION = '3';
 const PRESETS = [30, 60, 90, 120, 150, 180];
 const BACKUP_EVERY = 7 * L.DAY;
 const TYPES = { bottle: 'Bottle', pump: 'Pump', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
@@ -83,7 +83,11 @@ async function commit(change, message, editId = null) {
     events = await db.all();
   } catch (err) {
     console.error(err);
-    toast('Not saved. Your phone storage may be full.');
+    const problem = 'Not saved. Reopen the app and try again.';
+    toast(problem);
+    // An open sheet covers the message strip.
+    const inSheet = sheet.open && $('.error', sheet);
+    if (inSheet) inSheet.textContent = problem;
     return false;
   }
   render();
@@ -502,10 +506,12 @@ async function install() {
 
 const go = (name) => { view = name; shownDays = 7; render(); viewEl.scrollTop = 0; };
 
-// Actions that create entries ignore an accidental double tap.
-const once = (fn) => (d) => {
+// Ignores an accidental double tap. Opening a sheet locks only briefly, so that a quick
+// tap on an amount still counts.
+const OPENING = 300;
+const once = (fn, ms = 700) => (d) => {
   if (Date.now() < lockedUntil) return undefined;
-  lockedUntil = Date.now() + 700;
+  lockedUntil = Date.now() + ms;
   return fn(d);
 };
 
@@ -520,9 +526,9 @@ const actions = {
     const e = makeAmount(d.type, Number(d.ml));
     if (await commit({ put: [e] }, `Saved: ${describe(e)}`, e.id)) closeSheet();
   }),
-  bottle: once(() => openAmount('bottle')),
-  pump: once(() => openAmount('pump')),
-  weight: once(openWeight),
+  bottle: once(() => openAmount('bottle'), OPENING),
+  pump: once(() => openAmount('pump'), OPENING),
+  weight: once(openWeight, OPENING),
   undo: undoLast,
   edit: (d) => { const e = events.find((x) => x.id === d.id); if (e) openEdit(e); },
   'add-past': () => openEdit(blank('bottle', Date.now() - L.HOUR), '', true),
@@ -531,10 +537,10 @@ const actions = {
     const from = new Date(input.value).getTime();
     if (Number.isFinite(from)) input.value = L.toLocalInput(from - d.min * L.MIN);
   },
-  delete: async () => {
+  delete: once(async () => {
     const { entry } = editing;
     if (await commit({ del: [entry.id] }, `Deleted: ${describe(entry)}`)) closeSheet();
-  },
+  }),
   close: closeSheet,
   more: () => { shownDays += 14; render(); },
   export: doExport,

@@ -124,6 +124,8 @@ test('database saves, sorts, updates and deletes', async () => {
   await db.apply({ put: [{ ...b, amountMl: 33 }], del: [a.id] });
   eq((await db.all()).map((e) => e.amountMl), [33]);
   db.close();
+  eq((await db.all()).length, 1); // Reconnects after losing the connection.
+  db.close();
   indexedDB.deleteDatabase(name);
 });
 
