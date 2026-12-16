@@ -8,6 +8,7 @@ your phone's home screen. It works offline, and entries stay on the phone.
     python3 -m http.server 8765 --bind 127.0.0.1
 
 Open http://localhost:8765 for the app, or http://localhost:8765/tests.html for the tests.
+On a Mac, `tests/run.sh` runs those tests plus a scripted walkthrough of the app.
 There is nothing to build or install. Phones need HTTPS for offline use, so test on a phone
 after deploying.
 
