@@ -115,6 +115,10 @@ test('app and service worker versions match', async () => {
     (await (await fetch(file, { cache: 'reload' })).text()).match(new RegExp(`const ${name} = '([^']+)'`))[1];
   eq(await read('js/app.js', 'APP_VERSION'), await read('sw.js', 'VERSION'));
 });
+test('layout does not depend on viewport height units', async () => {
+  const css = (await (await fetch('styles.css', { cache: 'reload' })).text()).replace(/\/\*[^]*?\*\//g, '');
+  eq(css.match(/\d[dsl]?vh\b/g), null);
+});
 test('database saves, sorts, updates and deletes', async () => {
   const name = `tiny-tally-test-${Date.now()}`;
   const db = await openDb(name);

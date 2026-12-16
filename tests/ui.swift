@@ -27,6 +27,7 @@ const importFile = async (data) => {
   $('#file').dispatchEvent(new Event('change', { bubbles: true }));
   await nap(900);
 };
+const navVisible = () => { const r = $('nav').getBoundingClientRect(); eq(r.height > 40 && Math.round(r.bottom) === innerHeight, true); };
 const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
 """
 
@@ -105,6 +106,7 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       await tap('[data-act=bottle]'); eq($('[name=choice]:checked').value, 'breast');
       """)
     await shot("bottle")
+    await check("sheet sits at the bottom of the screen", "eq(Math.round($('#sheet').getBoundingClientRect().bottom), innerHeight);")
     await check("quick taps count, a double tap on Bottle does not save", """
       await tap('[data-act=close]'); const b = $('[data-act=bottle]');
       b.click(); await nap(150); $('[data-ml="30"]').click(); await nap(400); eq($('#sheet').open, true);
@@ -162,6 +164,11 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       old.click(); await nap(300); eq($('[name=milk]:checked'), null); await tap('[data-act=close]');
       if (!$('svg.chart')) throw new Error('no weight chart');
       """)
+    await check("long history scrolls, with the bar still visible", """
+      for (let i = 0; i < 8; i++) { await tap('[data-act=add-past]'); await submit('edit', {}); }
+      $('#view').scrollTop = 150; eq($('#view').scrollTop, 150); navVisible(); eq(scrollY, 0);
+      $('#view').scrollTop = 0;
+      """)
     await shot("history")
 
     await check("home does not scroll", "await tap('[data-nav=home]'); noScroll();")
@@ -181,7 +188,7 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       """)
     await nap(2500)
     await check("updated, with the log and timer intact", """
-      has('.actions', 'Stop left'); has('#status', 'pumped 120 ml');
+      navVisible(); has('.actions', 'Stop left'); has('#status', 'pumped 120 ml');
       await tap('[data-nav=settings]'); has('#view', 'Version next');
       """)
     await check("no script errors", "eq(JSON.stringify(errs), '[]');")

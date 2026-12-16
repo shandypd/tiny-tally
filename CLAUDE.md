@@ -25,12 +25,15 @@ JavaScript, hosted on GitHub Pages at https://shandypd.github.io/tiny-tally/. `m
 
 - No framework, dependencies, build step or Node. Log data never leaves the phone, except when
   the user exports a backup.
+- No `vh` or `dvh` in CSS; use percentages. After a reload, installed apps in Android Chrome can
+  report them too tall, which hides the bottom bar.
 - Use relative paths only; the site lives under `/tiny-tally/`.
 - People have real logs on their phones. Existing entries and old backup files must keep working.
   Avoid changing the database or backup format; if unavoidable, migrate and test with old data.
 - New entry types or fields need `validate()` and `cleanEvent()` in `js/logic.js`. Views insert
   entry data as HTML, so anything imported must pass through `cleanEvent()` first.
-- The repository is public: never commit backups or personal details.
+- The repository is public: never commit backups or personal details. Keep this file generic too,
+  with nothing about a particular user, their family or their devices.
 
 ## Releasing
 

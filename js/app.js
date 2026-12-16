@@ -3,7 +3,7 @@ import { exportBackup, parseBackup } from './backup.js';
 import * as L from './logic.js';
 
 // Must match VERSION in sw.js; tests.html checks this.
-const APP_VERSION = '3';
+const APP_VERSION = '4';
 const PRESETS = [30, 60, 90, 120, 150, 180];
 const BACKUP_EVERY = 7 * L.DAY;
 const TYPES = { bottle: 'Bottle', pump: 'Pump', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
