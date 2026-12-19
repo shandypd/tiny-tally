@@ -239,7 +239,10 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       eq($(`[data-day="${first}"]`).getAttribute('aria-expanded'), 'true');
       await tap('[data-act=undo]');
       """)
-    await open("") // the double-tap lock is still a day ahead; a reload clears it and the clock shift
+    await check("taps still work after the clock is set back", """
+      window.clockShift = 0; await tap('[data-nav=home]'); await tap('[data-kind=wet]');
+      has('#toast', 'Wet diaper'); await tap('[data-act=undo]');
+      """)
     await check("long history scrolls, with the bar still visible", """
       await tap('[data-nav=history]');
       for (let i = 0; i < 8; i++) { await tap('[data-act=add-past]'); await submit('edit', {}); }

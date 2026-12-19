@@ -567,11 +567,11 @@ function go(name) {
 }
 
 // Ignores an accidental double tap. Opening a sheet locks only briefly, so that a quick
-// tap on an amount still counts.
+// tap on an amount still counts. performance.now() does not move when the phone's clock is changed.
 const OPENING = 300;
 const once = (fn, ms = 700) => (d) => {
-  if (Date.now() < lockedUntil) return undefined;
-  lockedUntil = Date.now() + ms;
+  if (performance.now() < lockedUntil) return undefined;
+  lockedUntil = performance.now() + ms;
   return fn(d);
 };
 
