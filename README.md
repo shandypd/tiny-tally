@@ -1,6 +1,6 @@
 # Tiny Tally
 
-A quick, private baby log for feeds, pumping, diapers and weight. It is a web app that you add to
+A quick, private baby log for feeds, pumping, diapers and weight, with trends for each. It is a web app that you add to
 your phone's home screen. It works offline, and entries stay on the phone.
 
 ## Run locally

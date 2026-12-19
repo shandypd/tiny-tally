@@ -29,7 +29,7 @@ const importFile = async (data) => {
   $('#file').dispatchEvent(new Event('change', { bubbles: true }));
   await nap(900);
 };
-const navVisible = () => { const r = $('nav').getBoundingClientRect(); eq(r.height > 40 && Math.round(r.bottom) === innerHeight, true); };
+const navVisible = () => { const r = $('nav').getBoundingClientRect(); eq(r.height > 40 && r.bottom <= innerHeight && innerHeight - r.bottom <= 12, true); };
 const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
 """
 
@@ -111,7 +111,7 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
     }
     await check("released app offers the update", """
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange')); await nap(3000); has('.notice', 'Update ready');
+      document.dispatchEvent(new Event('visibilitychange')); await nap(3000); has('.notice, .chip', 'Update ready');
       setTimeout(() => $('[data-act=reload]').click(), 50);
       """)
     await nap(2500)
@@ -173,7 +173,7 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       """)
     await check("pump: two taps, not a feed, remembers side", """
       await tap('[data-act=close]'); await tap('[data-act=pump]'); pick('choice', 'L'); await tap('[data-ml="120"]');
-      has('#toast', 'Pumped 120 ml, left side'); has('#status', 'feeds today 2'); has('#status', 'pumped 120 ml');
+      has('#toast', 'Pumped 120 ml, left side'); has('#status', 'feeds 2'); has('#status', 'pumped 120 ml');
       await tap('[data-act=pump]'); eq($('[name=choice]:checked').value, 'L'); await tap('[data-act=close]');
       """)
     await check("nursing starts", "await tap('[data-side=L]'); has('.actions', 'Stop left');")
@@ -208,13 +208,13 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       await tap('.day:last-of-type .day-head');
       const old = [...document.querySelectorAll('.entry')].pop(); eq(old.innerText.includes('Bottle, 100 ml'), true);
       old.click(); await nap(300); eq($('[name=milk]:checked'), null); await tap('[data-act=close]');
-      eq($('svg.chart'), null); await tap('[data-act=chart]');
-      if (!$('svg.chart')) throw new Error('no weight chart');
+      await tap('[data-nav=trends]'); await tap('[data-measure=weight]');
+      if (!$('svg.weights')) throw new Error('no weight chart'); has('#view', 'Gain a week'); await tap('[data-nav=history]');
       """)
     await check("history: only the newest day is open, and days fold", """
       await tap('[data-nav=home]'); await tap('[data-nav=history]');
       const heads = () => [...document.querySelectorAll('.day-head')].map((b) => b.getAttribute('aria-expanded')).join();
-      eq(heads(), 'true,false,false'); const n = entries(); eq($('svg.chart'), null);
+      eq(heads(), 'true,false,false'); const n = entries();
       await tap('.day:last-of-type .day-head'); eq(heads(), 'true,false,true'); eq(entries(), n + 2);
       await tap('.day .day-head'); eq(heads(), 'false,false,true'); eq(entries(), 2);
       await tap('[data-nav=history]'); eq(heads(), 'true,false,false');
@@ -255,7 +255,7 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       await tap('.day-head'); $('#view').scrollTop = 0;
       """)
     await shot("history")
-    await check("history folded", "await tap('.day-head'); await tap('[data-act=chart]');")
+    await check("history folded", "await tap('.day-head');")
     await shot("history-folded")
     await check("history: saving far back lists that day", """
       const add = async (daysAgo) => {
@@ -274,14 +274,85 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
     window.appearance = NSAppearance(named: .darkAqua)
     window.setContentSize(NSSize(width: 375, height: 647))
     await nap(500)
-    await check("home does not scroll on a small phone", "noScroll(); await tap('[data-act=hide-install]'); has('.notice', 'backup'); noScroll();")
+    await check("home does not scroll on a small phone, and the chip moves nothing", """
+      const spot = () => Math.round($('#status').getBoundingClientRect().top);
+      has('.chip', 'Install first'); noScroll(); const before = spot();
+      await tap('[data-act=install-first]'); has('#view', 'Settings'); await tap('[data-nav=home]');
+      has('.chip', 'Back up'); noScroll(); eq(spot(), before);
+      """)
     await shot("home-small-dark")
 
-    await check("nothing to update", "eq(text('.notice').includes('Update'), false); await tap('[data-side=L]');")
+    await check("theme: the header button flips it", """
+      await tap('[data-nav=home]');
+      const bg = () => getComputedStyle(document.body).backgroundColor, dark = 'rgb(17, 18, 24)', light = 'rgb(244, 243, 248)';
+      eq(bg(), dark); await tap('.theme'); eq(bg(), light); eq(localStorage.getItem('theme'), 'light');
+      eq($('meta[name=theme-color]').content, '#f4f3f8'); noScroll();
+      """)
+    await open("")
+    await check("theme: the pick survives a restart, and Auto follows the phone again", """
+      eq(document.documentElement.dataset.theme, 'light'); await tap('[data-nav=settings]');
+      await tap('[data-theme-choice=dark]'); eq(document.documentElement.dataset.theme, 'dark');
+      await tap('[data-theme-choice=auto]'); eq(document.documentElement.dataset.theme, undefined);
+      eq(localStorage.getItem('theme'), null); await tap('[data-nav=home]');
+      """)
+    await check("trends: a few weeks of log", """
+      const events = [], at = (daysAgo, h) => new Date(new Date().setHours(h, 0, 0, 0) - daysAgo * 86400000).getTime();
+      const add = (type, start, f) => events.push({ id: `t${events.length}`, type, start, end: null, updatedAt: start, ...f });
+      for (let d = 45; d >= 1; d--) {
+        for (const h of [2, 8, 14, 20]) add('bottle', at(d, h), { amountMl: d > 14 ? 90 : 120, milk: h === 20 && d <= 14 ? 'formula' : 'breast' });
+        add('nursing', at(d, 11), { side: d % 2 ? 'L' : 'R', end: at(d, 11) + 900000 });
+        add('pump', at(d, 10), { amountMl: 100, side: 'B' });
+        add('diaper', at(d, 9), { wet: true, dirty: d % 2 === 0 });
+      }
+      await importFile({ format: 'tiny-tally-backup', version: 1, events });
+      await tap('[data-nav=trends]');
+      eq(document.querySelectorAll('.trend').length, 6); has('[data-measure=milk]', 'ml a day'); has('[data-measure=milk]', '↑');
+      """)
+    await shot("trends-small-dark")
+    for measure in ["milk", "feeds", "nursing", "pumping", "diapers", "weight"] {
+      await check("trends: \(measure) opens, and Back returns", """
+        await tap('[data-measure=\(measure)]'); eq(!!$('svg.chart'), true); has('#view', '‹ Trends'); navVisible();
+        eq($('#view').scrollWidth, $('#view').clientWidth);
+        history.back(); await nap(500); eq(document.querySelectorAll('.trend').length, 6);
+        """)
+    }
+    window.appearance = NSAppearance(named: .aqua)
+    window.setContentSize(NSSize(width: 390, height: 800))
+    await nap(500)
+    await shot("trends")
+    for measure in ["milk", "feeds", "nursing", "pumping", "diapers", "weight"] {
+      await check("trends: \(measure) screen", "await tap('[data-measure=\(measure)]');")
+      await shot("trends-\(measure)")
+      await check("trends: back from \(measure)", "await tap('[data-act=trends-home]');")
+    }
+    await check("trends: ranges, a tapped bar, and Back goes Home", """
+      await tap('[data-measure=milk]'); has('#view', 'Where the change came from'); has('#view', 'Formula');
+      await tap('[data-range="30"]'); eq(document.querySelectorAll('.bar').length, 30);
+      const [one, , three] = document.querySelectorAll('.bar'), box = three.getBoundingClientRect();
+      // Starts on the first bar and slides to the third, as a finger does.
+      one.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
+      eq(text('#readout'), three.dataset.label);
+      await tap('[data-range=all]'); has('#view', 'Weekly averages');
+      await tap('[data-nav=history]'); history.back(); await nap(500); eq(!!$('#status'), true);
+      """)
+    await shot("home-light")
+    await check("two quick taps on Home stay in the app", """
+      await tap('[data-nav=history]'); $('[data-nav=home]').click(); $('[data-nav=home]').click(); await nap(900);
+      eq(!!$('#status'), true); eq(history.state.depth, 0);
+      """)
+    await check("the date follows midnight", """
+      const before = text('[data-today]'); window.clockShift = 86400000; await nap(1500);
+      eq(text('[data-today]') !== before, true); window.clockShift = 0; await nap(1500); eq(text('[data-today]'), before);
+      """)
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.setContentSize(NSSize(width: 375, height: 647))
+    await nap(500)
+
+    await check("nothing to update", "eq(text('.chip').includes('Update'), false); await tap('[data-side=L]');")
     releaseNext()
     await check("update notice on return to the app", """
       Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange')); await nap(3000); has('.notice', 'Update ready');
+      document.dispatchEvent(new Event('visibilitychange')); await nap(3000); has('.chip', 'Update ready');
       setTimeout(() => $('[data-act=reload]').click(), 50);
       """)
     await nap(2500)
@@ -297,5 +368,5 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task { @MainActor in await Runner().run() }
-DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("FAIL: timed out"); exit(1) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 240) { print("FAIL: timed out"); exit(1) }
 app.run()

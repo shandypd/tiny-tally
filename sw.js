@@ -4,6 +4,7 @@ const CACHE = `tiny-tally-${VERSION}`;
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/logic.js', 'js/db.js', 'js/backup.js',
+  'js/trends.js', 'js/trends-view.js', 'js/icons.js', 'js/theme.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

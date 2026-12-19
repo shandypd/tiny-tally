@@ -1,13 +1,14 @@
 import { openDb } from './db.js';
 import { exportBackup, parseBackup } from './backup.js';
 import * as L from './logic.js';
+import { icon } from './icons.js';
+import { trendsHtml, bindCharts } from './trends-view.js';
 
 // Must match VERSION in sw.js; tests.html checks this.
 const APP_VERSION = '5';
 const PRESETS = [30, 60, 90, 120, 150, 180];
 const BACKUP_EVERY = 7 * L.DAY;
 const TYPES = { bottle: 'Bottle', pump: 'Pump', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
-const ICONS = { bottle: '🍼', pump: '🥛', nursing: '🤱', diaper: '💧', weight: '⚖️' };
 
 // History filters. Weights show under All only; pumping is not a feed.
 const FILTERS = {
@@ -30,7 +31,10 @@ let shownDays = 7;
 let dayChoice = new Map(); // day -> open, for the days that were tapped or just changed
 let newestDay = null; // open unless closed
 let filter = 'all';
-let chartOpen = false;
+let measure = null; // the open Trends detail, or null for the overview
+let range = 14;
+let weightRange = 90;
+let pendingScreen = null; // where to go once the browser has stepped back
 let lockedUntil = 0;
 let toastTimer;
 let pendingUndo = null;
@@ -64,7 +68,11 @@ function describe(e) {
   return `Weight, ${L.formatKg(e.grams)} kg`;
 }
 
-const icon = (e) => (e.type === 'diaper' && e.dirty ? '💩' : ICONS[e.type]);
+/** The icon and colour of an entry. */
+const look = (e) => {
+  if (e.type === 'diaper') return [e.wet && e.dirty ? 'both' : e.dirty ? 'dirty' : 'wet', 'diaper'];
+  return [e.type, e.type === 'nursing' ? 'nurse' : e.type];
+};
 
 function totalsText(t) {
   const parts = [];
@@ -169,22 +177,25 @@ async function stopNursing() {
 const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const lastBackup = () => Number(localStorage.getItem('lastBackup')) || 0;
 
+/** A small chip in the Home header. It never changes the layout. */
 function notice() {
-  if (updateReady) {
-    return `<div class="card notice"><p>Update ready.</p>
-      <button data-act="reload">Reload</button></div>`;
-  }
-  if (!isInstalled() && !sessionStorage.getItem('hideInstall')) {
-    return `<div class="card notice"><p>Install first, then start logging.</p>
-      <button data-act="${installPrompt ? 'install' : 'how-to-install'}">${installPrompt ? 'Install' : 'How?'}</button>
-      <button data-act="hide-install">Not now</button></div>`;
-  }
+  const chip = (act, text, label = text) =>
+    `<button class="chip" data-act="${act}" aria-label="${label}"><span>${text}</span></button>`;
+  if (updateReady) return chip('reload', 'Update ready', 'Update ready: reload');
+  if (!isInstalled() && !sessionStorage.getItem('hideInstall')) return chip('install-first', 'Install first', 'Install before logging');
   if (events.length && Date.now() - (lastBackup() || events[0].start) > BACKUP_EVERY) {
-    return `<div class="card notice"><p>${lastBackup() ? 'Last backup was over a week ago.' : 'No backup yet.'}</p>
-      <button data-act="export">Back up</button></div>`;
+    return chip('export', 'Back up', lastBackup() ? 'Back up: last backup was over a week ago' : 'Back up: no backup yet');
   }
   return '';
 }
+
+/** Shows the mode a tap switches to. */
+function themeButton() {
+  const dark = theme.isDark();
+  return `<button class="theme" data-act="flip-theme" aria-label="Switch to ${dark ? 'light' : 'dark'} mode">${icon(dark ? 'sun' : 'moon')}</button>`;
+}
+
+const todayText = () => date(Date.now(), { weekday: 'short', day: 'numeric', month: 'short' });
 
 function statusHtml() {
   const now = Date.now();
@@ -195,49 +206,43 @@ function statusHtml() {
   const feedDetail = session && (session.type === 'bottle'
     ? `${time(session.start)} · ${describe(session.events[0])}`
     : `${time(session.start)} · ${session.events.map(describe).slice(-2).join(' · ')}`);
+  const ago = (ts) => L.formatAgo(now - ts).replace(/ ago$/, ' <small>ago</small>');
+  const stats = [['feeds', t.feeds], ['bottle', `${t.ml} ml`], ['nursing', L.formatDuration(t.nursingMs)],
+    ['pumped', `${t.pumpedMl} ml`], ['wet', t.wet], ['dirty', t.dirty]];
   return `
     <div class="card"><p class="muted">Last feed</p>
-      <p class="big">${running ? 'Nursing now' : session ? L.formatAgo(now - session.start) : 'None yet'}</p>
+      <p class="big">${running ? 'Nursing now' : session ? ago(session.start) : 'None yet'}</p>
       ${session ? `<p class="muted detail">${feedDetail}</p>` : ''}</div>
     <div class="card"><p class="muted">Last diaper</p>
-      <p class="big">${diaper ? L.formatAgo(now - diaper.start) : 'None yet'}</p>
-      ${diaper ? `<p class="muted">${time(diaper.start)} · ${diaperName(diaper)}</p>` : ''}</div>
-    <div class="card"><dl aria-label="Today">
-      <div><dt>feeds today</dt><dd>${t.feeds}</dd></div>
-      <div><dt>bottle</dt><dd>${t.ml} ml</dd></div>
-      <div><dt>nursing</dt><dd>${L.formatDuration(t.nursingMs)}</dd></div>
-      <div><dt>pumped</dt><dd>${t.pumpedMl} ml</dd></div>
-      <div><dt>wet</dt><dd>${t.wet}</dd></div>
-      <div><dt>dirty</dt><dd>${t.dirty}</dd></div></dl></div>`;
+      <p class="big">${diaper ? ago(diaper.start) : 'None yet'}</p>
+      ${diaper ? `<p class="muted detail">${time(diaper.start)} · ${diaperName(diaper)}</p>` : ''}</div>
+    <div class="card"><dl aria-label="Today">${stats.map(([name, value]) =>
+      `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl></div>`;
 }
 
 function nurseButton(side) {
   const running = L.runningTimer(events);
   const name = L.sideName(side);
   if (running?.side === side) {
-    return `<button class="act half running" data-act="stop">Stop ${name.toLowerCase()}
-      <small data-clock>${L.formatClock(Date.now() - running.start)}</small></button>`;
+    return `<button class="act half running" data-act="stop">${icon('nursing')}<span>Stop ${name.toLowerCase()}
+      <small data-clock>${L.formatClock(Date.now() - running.start)}</small></span></button>`;
   }
   const next = !running && L.nextSide(events) === side;
-  return `<button class="act half nurse ${next ? 'next' : ''}" data-act="nurse" data-side="${side}">${name}
-    <small>${running ? 'Switch side' : next ? 'Next' : 'Start'}</small></button>`;
+  return `<button class="act half nurse ${next ? 'next' : ''}" data-act="nurse" data-side="${side}">${icon('nursing')}<span>${name}
+    <small>${running ? 'Switch side' : next ? 'Next' : 'Start'}</small></span></button>`;
 }
 
 function homeHtml() {
-  return `<div class="home">${notice()}
+  const amount = (type, name) => `<button class="act ${type}" data-act="${type}">${icon(type)}${name}</button>`;
+  const diaper = (kind, glyph, name) =>
+    `<button class="act diaper" data-act="diaper" data-kind="${kind}">${icon(glyph)}${name}</button>`;
+  return `<div class="home">
+    <header><h1>Today</h1><span class="muted" data-today>${todayText()}</span>${notice()}${themeButton()}</header>
     <section class="status" id="status">${statusHtml()}</section>
-    <section class="actions">
-      <p class="label">Nursing</p>
+    <section class="actions" aria-label="Log">
       <div class="row">${nurseButton('L')}${nurseButton('R')}</div>
-      <div class="row">
-        <button class="act bottle" data-act="bottle">Bottle</button>
-        <button class="act pump" data-act="pump">Pump</button>
-        <button class="act weight" data-act="weight">Weight</button></div>
-      <p class="label">Diaper</p>
-      <div class="row">
-        <button class="act diaper" data-act="diaper" data-kind="wet">Wet</button>
-        <button class="act diaper" data-act="diaper" data-kind="dirty">Dirty</button>
-        <button class="act diaper" data-act="diaper" data-kind="both">Both</button></div>
+      <div class="row">${amount('bottle', 'Bottle')}${amount('pump', 'Pump')}${amount('weight', 'Weight')}</div>
+      <div class="row">${diaper('wet', 'wet', 'Wet')}${diaper('dirty', 'dirty', 'Dirty')}${diaper('both', 'both', 'Both')}</div>
     </section></div>`;
 }
 
@@ -250,7 +255,7 @@ function dayHtml({ day, events: list }) {
     <h2><button class="day-head" data-act="day" data-day="${day}" aria-expanded="${open}">
       <span>${dayName(day)}</span><small>${totalsText(L.dayTotals(events, day)) || describe(list[0])}</small></button></h2>
     ${rows.map((e) => `<button class="entry" data-act="edit" data-id="${e.id}">
-      <time>${time(e.start)}</time><span aria-hidden="true">${icon(e)}</span><span>${describe(e)}</span></button>`).join('')}
+      <time>${time(e.start)}</time><span class="badge tone-${look(e)[1]}">${icon(look(e)[0])}</span><span>${describe(e)}</span></button>`).join('')}
     ${open && !rows.length ? `<p class="none muted">${FILTERS[filter].none}</p>` : ''}</section>`;
 }
 
@@ -261,9 +266,8 @@ function historyHtml() {
   if (newestDay !== null && newest > newestDay && !dayChoice.has(newestDay)) dayChoice.set(newestDay, true);
   newestDay = newest;
   return `<div class="head"><h1>History</h1><button data-act="add-past">Add past entry</button></div>
-    ${groups.length ? `<div class="filters" role="group" aria-label="Show">${Object.entries(FILTERS).map(([key, f]) =>
+    ${groups.length ? `<div class="seg" role="group" aria-label="Show">${Object.entries(FILTERS).map(([key, f]) =>
       `<button data-act="filter" data-filter="${key}" aria-pressed="${key === filter}">${f.name}</button>`).join('')}</div>` : ''}
-    ${weightCard()}
     ${groups.slice(0, shownDays).map(dayHtml).join('') || '<p class="muted">Nothing logged yet.</p>'}
     ${groups.length > shownDays ? '<button class="more" data-act="more">Show older days</button>' : ''}`;
 }
@@ -293,6 +297,10 @@ function settingsHtml() {
       <p class="muted">Last backup: ${last ? `${date(last)}, ${time(last)}` : 'never'}. Entries: ${events.length}.</p>
       <button class="primary" data-act="export">Export backup</button>
       <button data-act="import">Import backup</button></section>
+    <section class="card"><h2>Appearance</h2>
+      <div class="seg" role="group" aria-label="Appearance">${[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([value, name]) =>
+        `<button data-act="theme" data-theme-choice="${value}" aria-pressed="${theme.get() === value}">${name}</button>`).join('')}</div>
+      <p class="muted">Auto follows your phone.</p></section>
     <section class="card"><h2>Install</h2>${installHtml()}</section>
     <section class="card"><h2>Version</h2>
       <p class="muted">Version ${APP_VERSION}. ${updateReady ? 'A newer version is ready.' : 'Updates download automatically.'}</p>
@@ -300,10 +308,11 @@ function settingsHtml() {
 }
 
 function render() {
-  viewEl.innerHTML = { home: homeHtml, history: historyHtml, settings: settingsHtml }[view]();
+  const trends = () => `<div class="trends">${trendsHtml(events, { measure, range, weightRange })}</div>`;
+  viewEl.innerHTML = { home: homeHtml, trends, history: historyHtml, settings: settingsHtml }[view]();
   document.querySelectorAll('nav button').forEach((b) =>
     (b.dataset.nav === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
-  if (view === 'history') bindChart();
+  if (view === 'trends') bindCharts(viewEl, events, { weightRange });
 }
 
 // Updates only the changing text, so buttons are never replaced under a finger.
@@ -311,86 +320,13 @@ function tick() {
   const running = L.runningTimer(events);
   const clock = $('[data-clock]');
   if (clock && running) clock.textContent = L.formatClock(Date.now() - running.start);
+  const today = $('[data-today]');
+  if (today && today.textContent !== todayText()) today.textContent = todayText();
   const status = $('#status');
   if (status) {
     const html = statusHtml();
     if (status.dataset.last !== html) { status.innerHTML = html; status.dataset.last = html; }
   }
-}
-
-// ---------- Weight chart ----------
-
-const CHART = { w: 340, h: 170, left: 38, right: 14, top: 12, bottom: 24 };
-const weights = () => events.filter((e) => e.type === 'weight');
-
-function chartScale(list) {
-  const grams = list.map((e) => e.grams);
-  const lo = Math.min(...grams);
-  const hi = Math.max(...grams);
-  const step = [100, 200, 500, 1000, 2000, 5000].find((s) => (hi - lo) / s <= 3) || 10000;
-  const min = Math.floor(lo / step) * step;
-  const max = Math.max(Math.ceil(hi / step) * step, min + step);
-  const t0 = list[0].start;
-  const span = list[list.length - 1].start - t0 || 1;
-  const { w, h, left, right, top, bottom } = CHART;
-  return {
-    min, max, step,
-    x: (ts) => left + ((ts - t0) / span) * (w - left - right),
-    y: (g) => h - bottom - ((g - min) / (max - min)) * (h - top - bottom),
-  };
-}
-
-function weightCard() {
-  const list = weights();
-  if (!list.length) return '';
-  const last = list[list.length - 1];
-  const head = `<h2><button class="chart-head" data-act="chart" aria-expanded="${chartOpen}">Weight
-    <span id="readout">${L.formatKg(last.grams)} kg, ${date(last.start)}</span></button></h2>`;
-  if (!chartOpen) return `<section class="card weight-card">${head}</section>`;
-  if (list.length < 2) {
-    return `<section class="card weight-card">${head}<p class="muted">A chart appears after the second weight.</p></section>`;
-  }
-  const s = chartScale(list);
-  const { w, h, left, right } = CHART;
-  let grid = '';
-  for (let g = s.min; g <= s.max; g += s.step) {
-    grid += `<line class="grid" x1="${left}" x2="${w - right}" y1="${s.y(g)}" y2="${s.y(g)}"/>
-      <text x="${left - 6}" y="${s.y(g) + 4}" text-anchor="end">${(g / 1000).toFixed(1)}</text>`;
-  }
-  const points = list.map((e) => `${s.x(e.start).toFixed(1)},${s.y(e.grams).toFixed(1)}`).join(' ');
-  return `<section class="card weight-card">${head}
-    <svg class="chart" viewBox="0 0 ${w} ${h}" role="img"
-      aria-label="Weight in kg, from ${L.formatKg(list[0].grams)} on ${date(list[0].start)} to ${L.formatKg(last.grams)} on ${date(last.start)}">
-      ${grid}<text x="${left}" y="${h - 6}">${date(list[0].start)}</text>
-      <text x="${w - right}" y="${h - 6}" text-anchor="end">${date(last.start)}</text>
-      <line class="cross" y1="${CHART.top}" y2="${h - CHART.bottom}" x1="-9" x2="-9"/>
-      <polyline class="line" points="${points}"/>
-      <circle class="dot" r="5" cx="${s.x(last.start)}" cy="${s.y(last.grams)}"/>
-    </svg></section>`;
-}
-
-/** Touch or hover anywhere on the chart to read the nearest weight. */
-function bindChart() {
-  const svg = $('svg.chart');
-  if (!svg) return;
-  const list = weights();
-  const s = chartScale(list);
-  const select = (e, active) => {
-    $('#readout').textContent = `${L.formatKg(e.grams)} kg, ${date(e.start)}`;
-    const x = s.x(e.start);
-    $('.dot', svg).setAttribute('cx', x);
-    $('.dot', svg).setAttribute('cy', s.y(e.grams));
-    $('.cross', svg).setAttribute('x1', active ? x : -9);
-    $('.cross', svg).setAttribute('x2', active ? x : -9);
-  };
-  const move = (ev) => {
-    const box = svg.getBoundingClientRect();
-    const x = ((ev.clientX - box.left) / box.width) * CHART.w;
-    select(list.reduce((a, b) => (Math.abs(s.x(b.start) - x) < Math.abs(s.x(a.start) - x) ? b : a)), true);
-  };
-  svg.addEventListener('pointerdown', move);
-  svg.addEventListener('pointermove', move);
-  svg.addEventListener('pointerleave', () => select(list[list.length - 1], false));
 }
 
 // ---------- Sheets ----------
@@ -555,16 +491,50 @@ async function install() {
 
 // ---------- Events ----------
 
-function go(name) {
-  view = name;
-  shownDays = 7;
-  dayChoice = new Map();
-  newestDay = null;
-  filter = 'all';
-  chartOpen = false;
+// Home is the bottom of the browser's history, a tab is one step above it and a Trends detail two,
+// so that the Android back button goes up a level instead of leaving the app.
+const depthOf = (screen) => (screen.view === 'home' ? 0 : screen.measure ? 2 : 1);
+
+function show(screen) {
+  view = screen.view;
+  measure = screen.measure;
   render();
   viewEl.scrollTop = 0;
 }
+
+function go(name, detail = null) {
+  if (!detail && !(name === 'trends' && measure)) {
+    shownDays = 7;
+    dayChoice = new Map();
+    newestDay = null;
+    filter = 'all';
+    range = 14;
+    weightRange = 90;
+  }
+  const screen = { view: name, measure: detail };
+  // Still stepping back from an earlier tap: only change where it will end up.
+  if (pendingScreen) {
+    pendingScreen = screen;
+    return;
+  }
+  const depth = history.state?.depth ?? 0;
+  const wanted = depthOf(screen);
+  if (wanted < depth) {
+    pendingScreen = screen;
+    history.go(wanted - depth);
+    return;
+  }
+  history[wanted > depth ? 'pushState' : 'replaceState']({ ...screen, depth: wanted }, '');
+  show(screen);
+}
+
+addEventListener('popstate', (ev) => {
+  const screen = pendingScreen ?? ev.state ?? { view: 'home', measure: null };
+  if (pendingScreen) history.replaceState({ ...screen, depth: depthOf(screen) }, '');
+  pendingScreen = null;
+  closeSheet();
+  if (db) show(screen);
+});
 
 // Ignores an accidental double tap. Opening a sheet locks only briefly, so that a quick
 // tap on an amount still counts. performance.now() does not move when the phone's clock is changed.
@@ -608,13 +578,22 @@ const actions = {
     redrawAround(`[data-day="${d.day}"]`);
   },
   filter: (d) => { filter = d.filter; redrawAround(`[data-filter="${d.filter}"]`); },
-  chart: () => { chartOpen = !chartOpen; redrawAround('[data-act=chart]'); },
+  'flip-theme': () => { theme.set(theme.isDark() ? 'light' : 'dark'); render(); },
+  theme: (d) => { theme.set(d.themeChoice); redrawAround(`[data-theme-choice="${d.themeChoice}"]`); },
+  detail: (d) => go('trends', d.measure),
+  'trends-home': () => go('trends'),
+  range: (d) => { range = d.range === 'all' ? null : Number(d.range); redrawAround(`[data-range="${d.range}"]`); },
+  'weight-range': (d) => { weightRange = d.range === 'all' ? null : Number(d.range); redrawAround(`[data-range="${d.range}"]`); },
   export: doExport,
   import: () => $('#file').click(),
   install,
   reload: () => location.reload(),
-  'how-to-install': () => go('settings'),
-  'hide-install': () => { sessionStorage.setItem('hideInstall', '1'); render(); },
+  // Offered once per visit, so that the backup reminder is not hidden behind it.
+  'install-first': () => {
+    sessionStorage.setItem('hideInstall', '1');
+    if (installPrompt) return install();
+    return go('settings');
+  },
 };
 
 document.addEventListener('click', (ev) => {
@@ -646,6 +625,7 @@ document.addEventListener('change', (ev) => {
   }
 });
 
+addEventListener('themechange', () => { if (db) render(); });
 addEventListener('beforeinstallprompt', (ev) => { ev.preventDefault(); installPrompt = ev; if (db) render(); });
 addEventListener('appinstalled', () => { installPrompt = null; if (db) render(); });
 
@@ -689,7 +669,8 @@ async function main() {
     viewEl.textContent = 'Tiny Tally cannot open its storage. Turn off private browsing and try again.';
     return;
   }
-  render();
+  // A reload, such as after an update, stays on the same screen.
+  show(history.state ?? { view: 'home', measure: null });
   setInterval(tick, 1000);
   navigator.storage?.persist?.().catch(() => {});
 }

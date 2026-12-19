@@ -7,7 +7,9 @@ JavaScript, hosted on GitHub Pages at https://shandypd.github.io/tiny-tally/. `m
 
 - Diapers take one tap; bottles and pumping take two. Do not add taps to everyday logging.
 - Save at once as "now" and offer Undo and Edit. No confirmation dialogs.
-- All Home buttons fit without scrolling, including on a 375x647 screen with a notice showing.
+- All Home buttons fit without scrolling, including on a 375x647 screen. Reminders are a chip in the
+  Home header and must not move anything.
+- Trends average full days only, skip days with nothing logged, and never guess a cause.
 - Metric units only (ml, kg).
 - Pumping is not a feed. It must not affect "Last feed", feed counts or the next nursing side.
 - Bottles default to breast milk. Older bottles have no `milk` field: never guess one.
@@ -15,7 +17,9 @@ JavaScript, hosted on GitHub Pages at https://shandypd.github.io/tiny-tally/. `m
 ## Where things are
 
 - `js/logic.js`: pure functions (totals, validation, import merge). `js/db.js`: IndexedDB.
-  `js/backup.js`: export and import files. `js/app.js`: views, sheets and event handling.
+  `js/backup.js`: export and import files. `js/app.js`: views, sheets, navigation and events.
+  `js/trends.js`: trend calculations (pure). `js/trends-view.js`: Trends screens. `js/icons.js`.
+  `js/theme.js`: light and dark. The dark colours appear twice in `styles.css`; keep them alike.
 - `sw.js`: offline files and updates. `tests.html`: unit tests. `tests/`: scripted walkthrough.
 - One store, `events`. Every entry has `id, type, start, end, updatedAt` (times in ms), plus:
   bottle `amountMl, milk?`; pump `amountMl, side B|L|R`; nursing `side L|R` (`end: null` while

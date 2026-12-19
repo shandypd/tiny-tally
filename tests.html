@@ -7,6 +7,8 @@
 <ul id="out"></ul>
 <script type="module">
 import * as L from './js/logic.js';
+import * as T from './js/trends.js';
+import { trendsHtml } from './js/trends-view.js';
 import { openDb } from './js/db.js';
 import { toBackup, parseBackup } from './js/backup.js';
 
@@ -131,6 +133,94 @@ test('database saves, sorts, updates and deletes', async () => {
   eq((await db.all()).length, 1); // Reconnects after losing the connection.
   db.close();
   indexedDB.deleteDatabase(name);
+});
+
+// Trends. NOW is the 20th, so the last 7 days are the 13th to the 19th.
+const week = (from, make) => Array.from({ length: 7 }, (_, i) => make(from + i)).flat();
+const milkLog = [bottle(at(1, 9), 500, 'breast'),
+  ...week(6, (d) => [bottle(at(d, 9), 400, 'breast'), bottle(at(d, 15), 100, 'formula')]),
+  ...week(13, (d) => [bottle(at(d, 9), 400, 'breast'), bottle(at(d, 15), 200, 'formula')]),
+  bottle(at(20, 9), 450, 'breast')];
+const total = (r) => r.breast + r.formula + r.unknown;
+
+test('trends leave out today and the first day of logging', () => {
+  const p = T.period(milkLog, 'milk', null, NOW);
+  eq([p.slots.length, p.now.length, p.before.length], [18, 14, 0]);
+  eq(new Date(p.slots[0].day).getDate(), 2);
+});
+test('milk change is split by type', () => {
+  const p = T.period(milkLog, 'milk', 7, NOW);
+  eq([T.average(p.now, total), T.average(p.before, total)], [600, 500]);
+  eq(T.change(p, total).steady, false);
+  eq([T.change(p, (r) => r.formula).delta, T.change(p, (r) => r.breast).delta], [100, 0]);
+});
+test('a day with nothing logged is not a zero, a day with other entries is', () => {
+  const list = [diaper(at(1, 8), true, false), bottle(at(16, 8), 100), bottle(at(17, 8), 100), diaper(at(19, 8), true, false)];
+  const p = T.period(list, 'milk', 7, NOW);
+  eq(p.slots.map((s) => s.record && total(s.record)), [100, 100, null, 0]);
+  eq(T.average(p.now, total), 200 / 3);
+});
+test('no comparison from fewer than four days, and small changes are steady', () => {
+  eq(T.change(T.period(milkLog.slice(-7), 'milk', 7, NOW), total), null);
+  eq(T.change({ now: Array(4).fill({ v: 103 }), before: Array(4).fill({ v: 100 }) }, (r) => r.v).steady, true);
+});
+test('bottles without a milk type stay not recorded', () =>
+  eq(T.dailyRecords([bottle(at(5, 8), 80)]).get(at(5, 0)).unknown, 80));
+test('nursing minutes by side, without the running timer', () => {
+  const r = T.dailyRecords([nurse(at(5, 8), 10, 'L'), nurse(at(5, 8, 11), 5, 'R'), nurse(at(5, 12), null)]).get(at(5, 0));
+  eq([r.left, r.right, r.nursingFeeds], [10, 5, 1]);
+});
+test('time between feeds ignores long gaps, and finds the longest night stretch', () => {
+  const list = [bottle(at(5, 18)), bottle(at(5, 21)), bottle(at(6, 2)), bottle(at(6, 5)), bottle(at(6, 8)), bottle(at(6, 23))];
+  const r = T.feedRhythm(list, [...T.dailyRecords(list).values()]);
+  eq([r.gap / L.HOUR, r.night / L.HOUR], [3.5, 5]);
+});
+test('weekly gain and the change in weight', () => {
+  const weigh = (d, grams) => ev('weight', at(d, 9), { grams });
+  const list = T.weighIns([weigh(15, 4200), weigh(1, 4000), weigh(8, 4100), weigh(16, 4210)]);
+  eq(list.map((e) => e.weekly), [null, 100, 100, null]);
+  eq(T.weightChange(list), { grams: 110, since: at(8, 9) });
+  eq(T.weightChange(list.slice(0, 1)), null);
+});
+test('long ranges become weeks, counted back from the newest day', () => {
+  const slots = Array.from({ length: 40 }, (_, i) => ({ day: i, record: {} }));
+  eq(T.weekly(slots).map((w) => w.records.length), [5, 7, 7, 7, 7, 7]);
+  eq(T.weekly(slots.slice(0, 30)).length, 30);
+});
+test('a backdated weight does not make the first logged day count', () => {
+  const list = [ev('weight', at(1, 9), { grams: 3500 }), bottle(at(5, 22), 60), bottle(at(6, 9), 90)];
+  eq(T.period(list, 'milk', null, NOW).slots[0].day, at(6, 0));
+});
+test('a day with only a weight or a running timer is not a day of zeros', () => {
+  const list = [ev('weight', at(5, 9), { grams: 3500 }), nurse(at(6, 23), null)];
+  eq(T.dailyRecords(list).size, 0);
+});
+const screen = (list, measure, range = 14) => trendsHtml(list, { measure, range, weightRange: 90 }, NOW);
+test('a period without bottles says so', () => {
+  const list = [bottle(at(1, 9)), diaper(at(18, 9), true, false), diaper(at(19, 9), true, false)];
+  eq(screen(list, 'milk', 7).includes('No bottles in this period'), true);
+});
+test('pumping is not compared with bottles of unknown milk', () => {
+  const list = [diaper(at(1, 9), true, false), pump(at(18, 9), 600), bottle(at(18, 10), 500)];
+  const html = screen(list, 'pumping');
+  eq([html.includes('+600 ml'), html.includes('no milk type')], [false, true]);
+});
+test('bars keep a width over years of weeks', () => {
+  const list = Array.from({ length: 800 }, (_, i) => diaper(new Date(2024, 0, 1 + i, 9).getTime(), true, true));
+  const html = trendsHtml(list, { measure: 'diapers', range: null }, new Date(2026, 2, 20).getTime());
+  eq(/width="(-[\d.]+|0\.0)"/.test(html), false);
+});
+test('every app file is kept for offline use', async () => {
+  const sw = await (await fetch('sw.js', { cache: 'reload' })).text();
+  const app = await (await fetch('js/app.js', { cache: 'reload' })).text();
+  const view = await (await fetch('js/trends-view.js', { cache: 'reload' })).text();
+  const page = await (await fetch('index.html', { cache: 'reload' })).text();
+  for (const [, file] of page.matchAll(/(?:src|href)="((?:js\/)?[\w-]+\.(?:js|css))"/g)) {
+    if (!sw.includes(`'${file}'`)) throw new Error(`${file} is missing from sw.js`);
+  }
+  for (const [, file] of (app + view).matchAll(/from '\.\/([\w-]+\.js)'/g)) {
+    if (!sw.includes(`'js/${file}'`)) throw new Error(`${file} is missing from sw.js`);
+  }
 });
 
 let failed = 0;
