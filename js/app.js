@@ -3,11 +3,19 @@ import { exportBackup, parseBackup } from './backup.js';
 import * as L from './logic.js';
 
 // Must match VERSION in sw.js; tests.html checks this.
-const APP_VERSION = '4';
+const APP_VERSION = '5';
 const PRESETS = [30, 60, 90, 120, 150, 180];
 const BACKUP_EVERY = 7 * L.DAY;
 const TYPES = { bottle: 'Bottle', pump: 'Pump', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
 const ICONS = { bottle: '🍼', pump: '🥛', nursing: '🤱', diaper: '💧', weight: '⚖️' };
+
+// History filters. Weights show under All only; pumping is not a feed.
+const FILTERS = {
+  all: { name: 'All', test: () => true },
+  feeds: { name: 'Feeds', test: L.isFeed, none: 'No feeds this day.' },
+  diapers: { name: 'Diapers', test: (e) => e.type === 'diaper', none: 'No diapers this day.' },
+  pump: { name: 'Pump', test: (e) => e.type === 'pump', none: 'No pumping this day.' },
+};
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const viewEl = $('#view');
@@ -18,6 +26,11 @@ let db;
 let events = [];
 let view = 'home';
 let shownDays = 7;
+// What is unfolded and filtered in History. Never stored: leaving the view resets it.
+let dayChoice = new Map(); // day -> open, for the days that were tapped or just changed
+let newestDay = null; // open unless closed
+let filter = 'all';
+let chartOpen = false;
 let lockedUntil = 0;
 let toastTimer;
 let pendingUndo = null;
@@ -90,6 +103,7 @@ async function commit(change, message, editId = null) {
     if (inSheet) inSheet.textContent = problem;
     return false;
   }
+  reveal(put);
   render();
   toast(message, { undo, editId });
   return true;
@@ -105,12 +119,26 @@ function toast(message, { undo = null, editId = null } = {}) {
   toastTimer = setTimeout(() => { toastEl.innerHTML = ''; pendingUndo = null; }, 10_000);
 }
 
+/** Unfolds the days of saved entries, and drops a filter that would hide one. */
+function reveal(saved) {
+  // An import can touch many days; opening them all would bring the long list back.
+  if (saved.length > 2) return;
+  const days = L.groupByDay(events).map((g) => g.day);
+  for (const e of saved) {
+    const day = L.dayStart(e.start);
+    dayChoice.set(day, true);
+    shownDays = Math.max(shownDays, days.indexOf(day) + 1);
+    if (!FILTERS[filter].test(e)) filter = 'all';
+  }
+}
+
 async function undoLast() {
   const change = pendingUndo;
   if (!change) return;
   pendingUndo = null;
   await db.apply(change);
   events = await db.all();
+  reveal(change.put);
   render();
   toast('Undone');
 }
@@ -213,18 +241,40 @@ function homeHtml() {
     </section></div>`;
 }
 
+const isOpen = (day) => dayChoice.get(day) ?? day === newestDay;
+
+function dayHtml({ day, events: list }) {
+  const open = isOpen(day);
+  const rows = open ? list.filter(FILTERS[filter].test) : [];
+  return `<section class="day ${open ? 'open' : ''}">
+    <h2><button class="day-head" data-act="day" data-day="${day}" aria-expanded="${open}">
+      <span>${dayName(day)}</span><small>${totalsText(L.dayTotals(events, day)) || describe(list[0])}</small></button></h2>
+    ${rows.map((e) => `<button class="entry" data-act="edit" data-id="${e.id}">
+      <time>${time(e.start)}</time><span aria-hidden="true">${icon(e)}</span><span>${describe(e)}</span></button>`).join('')}
+    ${open && !rows.length ? `<p class="none muted">${FILTERS[filter].none}</p>` : ''}</section>`;
+}
+
 function historyHtml() {
   const groups = L.groupByDay(events);
-  const days = groups.slice(0, shownDays).map(({ day, events: list }) => `
-    <section class="day"><h2>${dayName(day)}</h2>
-      <p class="muted">${totalsText(L.dayTotals(events, day))}</p>
-      <div>${list.map((e) => `<button class="entry" data-act="edit" data-id="${e.id}">
-        <time>${time(e.start)}</time><span aria-hidden="true">${icon(e)}</span><span>${describe(e)}</span></button>`).join('')}
-      </div></section>`).join('');
+  const newest = groups[0]?.day ?? null;
+  // A newer day appearing must not fold the one that was open by default.
+  if (newestDay !== null && newest > newestDay && !dayChoice.has(newestDay)) dayChoice.set(newestDay, true);
+  newestDay = newest;
   return `<div class="head"><h1>History</h1><button data-act="add-past">Add past entry</button></div>
+    ${groups.length ? `<div class="filters" role="group" aria-label="Show">${Object.entries(FILTERS).map(([key, f]) =>
+      `<button data-act="filter" data-filter="${key}" aria-pressed="${key === filter}">${f.name}</button>`).join('')}</div>` : ''}
     ${weightCard()}
-    ${days || '<p class="muted">Nothing logged yet.</p>'}
+    ${groups.slice(0, shownDays).map(dayHtml).join('') || '<p class="muted">Nothing logged yet.</p>'}
     ${groups.length > shownDays ? '<button class="more" data-act="more">Show older days</button>' : ''}`;
+}
+
+/** Redraws History keeping the tapped button where it is, even when a long day above it folds. */
+function redrawAround(selector) {
+  const top = () => $(selector).getBoundingClientRect().top;
+  const before = top();
+  render();
+  viewEl.scrollTop += top() - before;
+  $(selector).focus({ preventScroll: true });
 }
 
 function installHtml() {
@@ -294,10 +344,11 @@ function weightCard() {
   const list = weights();
   if (!list.length) return '';
   const last = list[list.length - 1];
-  const head = `<div class="chart-head"><h2>Weight</h2>
-    <span id="readout">${L.formatKg(last.grams)} kg, ${date(last.start)}</span></div>`;
+  const head = `<h2><button class="chart-head" data-act="chart" aria-expanded="${chartOpen}">Weight
+    <span id="readout">${L.formatKg(last.grams)} kg, ${date(last.start)}</span></button></h2>`;
+  if (!chartOpen) return `<section class="card weight-card">${head}</section>`;
   if (list.length < 2) {
-    return `<section class="card">${head}<p class="muted">A chart appears after the second weight.</p></section>`;
+    return `<section class="card weight-card">${head}<p class="muted">A chart appears after the second weight.</p></section>`;
   }
   const s = chartScale(list);
   const { w, h, left, right } = CHART;
@@ -307,7 +358,7 @@ function weightCard() {
       <text x="${left - 6}" y="${s.y(g) + 4}" text-anchor="end">${(g / 1000).toFixed(1)}</text>`;
   }
   const points = list.map((e) => `${s.x(e.start).toFixed(1)},${s.y(e.grams).toFixed(1)}`).join(' ');
-  return `<section class="card">${head}
+  return `<section class="card weight-card">${head}
     <svg class="chart" viewBox="0 0 ${w} ${h}" role="img"
       aria-label="Weight in kg, from ${L.formatKg(list[0].grams)} on ${date(list[0].start)} to ${L.formatKg(last.grams)} on ${date(last.start)}">
       ${grid}<text x="${left}" y="${h - 6}">${date(list[0].start)}</text>
@@ -504,7 +555,16 @@ async function install() {
 
 // ---------- Events ----------
 
-const go = (name) => { view = name; shownDays = 7; render(); viewEl.scrollTop = 0; };
+function go(name) {
+  view = name;
+  shownDays = 7;
+  dayChoice = new Map();
+  newestDay = null;
+  filter = 'all';
+  chartOpen = false;
+  render();
+  viewEl.scrollTop = 0;
+}
 
 // Ignores an accidental double tap. Opening a sheet locks only briefly, so that a quick
 // tap on an amount still counts.
@@ -543,6 +603,12 @@ const actions = {
   }),
   close: closeSheet,
   more: () => { shownDays += 14; render(); },
+  day: (d) => {
+    dayChoice.set(Number(d.day), !isOpen(Number(d.day)));
+    redrawAround(`[data-day="${d.day}"]`);
+  },
+  filter: (d) => { filter = d.filter; redrawAround(`[data-filter="${d.filter}"]`); },
+  chart: () => { chartOpen = !chartOpen; redrawAround('[data-act=chart]'); },
   export: doExport,
   import: () => $('#file').click(),
   install,

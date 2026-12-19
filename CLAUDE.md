@@ -28,6 +28,8 @@ JavaScript, hosted on GitHub Pages at https://shandypd.github.io/tiny-tally/. `m
 - No `vh` or `dvh` in CSS; use percentages. After a reload, installed apps in Android Chrome can
   report them too tall, which hides the bottom bar.
 - Use relative paths only; the site lives under `/tiny-tally/`.
+- Every change must be backward compatible: updating must not break an installed app. Say in the
+  plan what a change means for stored entries, backup files and updating.
 - People have real logs on their phones. Existing entries and old backup files must keep working.
   Avoid changing the database or backup format; if unavoidable, migrate and test with old data.
 - New entry types or fields need `validate()` and `cleanEvent()` in `js/logic.js`. Views insert
@@ -40,7 +42,8 @@ JavaScript, hosted on GitHub Pages at https://shandypd.github.io/tiny-tally/. `m
 1. Set `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` to the same new number. Add any new
    app file to `FILES` in `sw.js`. Skip this when no app file changed.
 2. Run `tests/run.sh` (macOS, needs the Xcode command line tools). Pass a folder to save
-   screenshots, and look at them after visual changes. Add checks for new behaviour.
+   screenshots, and look at them after visual changes. Add checks for new behaviour. It also
+   updates the released app to the new one with entries in it (`git fetch` first).
 3. To let the user review locally, serve the folder on a port not used before. A port seen earlier
    may show old files, because the service worker caches them until `VERSION` changes.
 4. Ask the user before committing or pushing: pushing to `main` updates the live app. If the

@@ -40,8 +40,8 @@ p { margin: 0; }
 .stack { display: grid; gap: 12px; }
 
 main {
-  flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 560px; margin: 0 auto;
-  padding: calc(env(safe-area-inset-top) + 14px) 16px 4px;
+  flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 560px;
+  margin: env(safe-area-inset-top) auto 0; padding: 14px 16px 4px;
 }
 nav {
   display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; max-width: 560px;
@@ -90,18 +90,31 @@ nav button[aria-current] { color: var(--ink); font-weight: 700; }
 /* History */
 .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .head h1 { margin: 0; }
-.day { margin-top: 18px; }
-.day > .muted { margin: 2px 0 8px; }
+.day { margin-top: 10px; }
+/* Stays at the top while its day scrolls. The offset cancels the padding of main. */
+.day h2 { position: sticky; top: -14px; z-index: 1; background: var(--bg); }
+.day-head { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; width: 100%; text-align: left; padding: 10px 14px; }
+.day-head::after { content: '▸'; grid-area: 1 / 2; color: var(--muted); }
+.day-head small { grid-column: 1 / -1; color: var(--muted); font-size: 15px; font-weight: 400; }
+.day.open .day-head { border-radius: 14px 14px 0 0; }
+.day.open .day-head::after { content: '▾'; }
 .entry {
   display: grid; grid-template-columns: 5.2em 1.7em 1fr; align-items: center; width: 100%;
   text-align: left; border-radius: 0; border-top: 1px solid var(--line);
 }
-.entry:first-child { border-radius: 14px 14px 0 0; border-top: 0; }
 .entry:last-child { border-radius: 0 0 14px 14px; }
-.entry:only-child { border-radius: 14px; }
+.none { padding: 12px 14px; background: var(--card); border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; }
 .entry time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 15px; }
 .more { width: 100%; margin-top: 16px; }
-.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.filters button { padding: 8px 4px; font-size: 16px; }
+.filters button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.weight-card { padding-top: 0; padding-bottom: 0; }
+.weight-card > :not(h2):last-child { margin-bottom: 14px; }
+.chart-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; background: none; }
+.chart-head span { margin-left: auto; font-weight: 400; }
+.chart-head::after { content: '▸'; color: var(--muted); }
+.chart-head[aria-expanded=true]::after { content: '▾'; }
 svg.chart { display: block; width: 100%; height: auto; margin-top: 6px; touch-action: pan-y; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart text { fill: var(--muted); font-size: 12px; }

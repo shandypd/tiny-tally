@@ -3,6 +3,8 @@ import AppKit
 import WebKit
 
 let base = CommandLine.arguments[1], site = CommandLine.arguments[2], shots = CommandLine.arguments[3]
+// When given, `site` holds the released app, and this folder the one about to replace it.
+let next = CommandLine.arguments.count > 4 ? CommandLine.arguments[4] : nil
 
 // Available to every check.
 let helpers = """
@@ -39,7 +41,16 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
   override init() {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
+    let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+    let offset = Int(noon.timeIntervalSinceNow * 1000)
     config.userContentController.addUserScript(WKUserScript(source: """
+      const RealDate = Date;
+      window.clockShift = 0;
+      const clock = () => RealDate.now() + \(offset) + window.clockShift;
+      window.Date = class extends RealDate {
+        constructor(...args) { if (args.length) super(...args); else super(clock()); }
+        static now() { return clock(); }
+      };
       window.errs = [];
       addEventListener('error', (e) => errs.push(e.message));
       addEventListener('unhandledrejection', (e) => errs.push(String(e.reason)));
@@ -86,7 +97,41 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
     }
   }
 
+  /// Logs with the released app, updates it in place, and checks that nothing was lost.
+  func upgrade(to folder: String) async {
+    await open("")
+    await check("released app: log some entries", """
+      await tap('[data-kind=both]'); await tap('[data-act=bottle]'); await tap('[data-ml="90"]');
+      await tap('[data-act=weight]'); await submit('weight', { kg: '4.25' }); await tap('[data-side=L]');
+      """)
+    let files = FileManager.default
+    for item in try! files.contentsOfDirectory(atPath: folder) {
+      try? files.removeItem(atPath: "\(site)/\(item)")
+      try! files.copyItem(atPath: "\(folder)/\(item)", toPath: "\(site)/\(item)")
+    }
+    await check("released app offers the update", """
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange')); await nap(3000); has('.notice', 'Update ready');
+      setTimeout(() => $('[data-act=reload]').click(), 50);
+      """)
+    await nap(2500)
+    let version = try! String(contentsOfFile: "\(folder)/js/app.js", encoding: .utf8)
+      .components(separatedBy: "APP_VERSION = '")[1].prefix { $0 != "'" }
+    await check("updated app keeps the log and the running timer", """
+      has('.actions', 'Stop left'); await tap('[data-nav=history]'); eq(entries(), 4);
+      has('#view', '90 ml breast milk'); has('#view', 'Wet + dirty'); has('#view', '4.25 kg');
+      await tap('[data-nav=settings]'); has('#view', 'Version \(version).'); has('#view', 'Entries: 4.');
+      """)
+    await check("no script errors", "eq(JSON.stringify(errs), '[]');")
+  }
+
+  func finish() {
+    print(failures == 0 ? "All checks passed" : "\(failures) failed")
+    exit(failures == 0 ? 0 : 1)
+  }
+
   func run() async {
+    if let next { await upgrade(to: next); finish() }
     window.appearance = NSAppearance(named: .aqua)
     await open("tests.html")
     await check("unit tests", "const [a, , b] = text('#summary').split(' '); if (!a || a !== b) throw new Error(text('body'));")
@@ -160,16 +205,66 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
         { ...w, id: 'old2', start: t + 1000, grams: 3900 }, { ...w, id: 'old3', start: t + 86400000, grams: 3950 }] };
       await importFile(data); has('#toast', 'Added 3'); await importFile(data); has('#toast', 'Nothing new');
       await tap('[data-nav=history]');
+      await tap('.day:last-of-type .day-head');
       const old = [...document.querySelectorAll('.entry')].pop(); eq(old.innerText.includes('Bottle, 100 ml'), true);
       old.click(); await nap(300); eq($('[name=milk]:checked'), null); await tap('[data-act=close]');
+      eq($('svg.chart'), null); await tap('[data-act=chart]');
       if (!$('svg.chart')) throw new Error('no weight chart');
       """)
+    await check("history: only the newest day is open, and days fold", """
+      await tap('[data-nav=home]'); await tap('[data-nav=history]');
+      const heads = () => [...document.querySelectorAll('.day-head')].map((b) => b.getAttribute('aria-expanded')).join();
+      eq(heads(), 'true,false,false'); const n = entries(); eq($('svg.chart'), null);
+      await tap('.day:last-of-type .day-head'); eq(heads(), 'true,false,true'); eq(entries(), n + 2);
+      await tap('.day .day-head'); eq(heads(), 'false,false,true'); eq(entries(), 2);
+      await tap('[data-nav=history]'); eq(heads(), 'true,false,false');
+      """)
+    await check("history: filters", """
+      const all = entries(), rows = (word) => [...document.querySelectorAll('.entry')].every((e) => e.innerText.includes(word));
+      await tap('[data-filter=diapers]'); eq(entries() > 0 && rows('diaper'), true);
+      await tap('[data-filter=pump]'); eq(entries(), 1); eq(rows('Pumped'), true);
+      await tap('[data-filter=feeds]'); eq(entries() > 0 && !rows('diaper'), true);
+      await tap('.day:last-of-type .day-head'); await tap('[data-nav=home]'); await tap('[data-nav=history]');
+      eq($('[data-filter=all]').getAttribute('aria-pressed'), 'true'); eq(entries(), all);
+      """)
+    await check("history: a saved entry is never hidden", """
+      await tap('.day .day-head'); await tap('[data-filter=pump]');
+      await tap('[data-act=add-past]'); pick('type', 'diaper'); await nap(300); await submit('edit', {});
+      eq($('[data-filter=all]').getAttribute('aria-pressed'), 'true');
+      eq($('.day-head').getAttribute('aria-expanded'), 'true'); await tap('[data-act=undo]');
+      """)
+    await check("history: a newer day does not fold the one being read", """
+      await tap('[data-nav=history]'); const first = $('.day-head').dataset.day;
+      window.clockShift = 86400000; await tap('[data-act=add-past]'); await submit('edit', {});
+      eq($(`[data-day="${first}"]`).getAttribute('aria-expanded'), 'true');
+      await tap('[data-act=undo]');
+      """)
+    await open("") // the double-tap lock is still a day ahead; a reload clears it and the clock shift
     await check("long history scrolls, with the bar still visible", """
+      await tap('[data-nav=history]');
       for (let i = 0; i < 8; i++) { await tap('[data-act=add-past]'); await submit('edit', {}); }
       $('#view').scrollTop = 150; eq($('#view').scrollTop, 150); navVisible(); eq(scrollY, 0);
-      $('#view').scrollTop = 0;
+      """)
+    await check("day header stays on top and folds in place", """
+      const head = () => $('.day-head').getBoundingClientRect().top - $('#view').getBoundingClientRect().top;
+      $('#view').scrollTop = 400; eq(Math.round(head()), 0);
+      await tap('.day-head'); eq(head() >= -1 && head() < $('#view').clientHeight - 100, true);
+      await tap('.day-head'); $('#view').scrollTop = 0;
       """)
     await shot("history")
+    await check("history folded", "await tap('.day-head'); await tap('[data-act=chart]');")
+    await shot("history-folded")
+    await check("history: saving far back lists that day", """
+      const add = async (daysAgo) => {
+        const d = new Date(Date.now() - daysAgo * 86400000), p = (n) => String(n).padStart(2, '0');
+        await tap('[data-act=add-past]');
+        await submit('edit', { start: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00` });
+        return d.setHours(0, 0, 0, 0);
+      };
+      for (let i = 12; i < 19; i++) await add(i);
+      await tap('[data-nav=history]'); const day = await add(25);
+      eq($(`[data-day="${day}"]`)?.getAttribute('aria-expanded'), 'true');
+      """)
 
     await check("home does not scroll", "await tap('[data-nav=home]'); noScroll();")
     await shot("home")
@@ -192,8 +287,7 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
       await tap('[data-nav=settings]'); has('#view', 'Version next');
       """)
     await check("no script errors", "eq(JSON.stringify(errs), '[]');")
-    print(failures == 0 ? "All checks passed" : "\(failures) failed")
-    exit(failures == 0 ? 0 : 1)
+    finish()
   }
 }
 

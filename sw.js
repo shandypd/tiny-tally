@@ -1,5 +1,5 @@
 // Change VERSION with every release, together with APP_VERSION in js/app.js: that is what makes phones fetch the new files.
-const VERSION = '4';
+const VERSION = '5';
 const CACHE = `tiny-tally-${VERSION}`;
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
