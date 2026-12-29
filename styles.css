@@ -193,6 +193,8 @@ svg.chart { display: block; width: 100%; height: auto; margin-top: 6px; touch-ac
 .settings .seg { margin: 10px 0 0; }
 .settings .seg button { width: auto; margin: 0; background: none; }
 .settings .seg button[aria-pressed=true] { background: var(--card); }
+.settings a { color: var(--accent); overflow-wrap: anywhere; }
+.settings ol { margin: 8px 0 0; padding-left: 1.5em; }
 .settings ul { margin: 8px 0 0; padding-left: 1.3em; }
 
 /* Bottom sheet */

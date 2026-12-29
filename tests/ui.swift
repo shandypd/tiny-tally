@@ -87,8 +87,11 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(shots)/\(name).png"))
   }
 
-  /// Publishes a pretend next release in the temporary copy of the site.
+  /// Publishes a pretend next release in the temporary copy of the site, which also treats it as the old address.
   func releaseNext() {
+    let logic = "\(site)/js/logic.js"
+    let host = try! String(contentsOfFile: logic, encoding: .utf8)
+    try! host.replacingOccurrences(of: "'shandypd.github.io'", with: "'localhost'").write(toFile: logic, atomically: true, encoding: .utf8)
     for file in ["sw.js", "js/app.js"] {
       let path = "\(site)/\(file)"
       let old = try! String(contentsOfFile: path, encoding: .utf8)
@@ -348,6 +351,11 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
     window.setContentSize(NSSize(width: 375, height: 647))
     await nap(500)
 
+    // Opening a page refuses redirects, as 'manual' does here.
+    await check("index.html opens from the offline copy when the host redirects it", """
+      eq(!!navigator.serviceWorker.controller, true);
+      eq((await (await fetch('index.html?a', { redirect: 'manual' })).text()).includes('js/app.js'), true);
+      """)
     await check("nothing to update", "eq(text('.chip').includes('Update'), false); await tap('[data-side=L]');")
     releaseNext()
     await check("update notice on return to the app", """
@@ -359,6 +367,28 @@ const noScroll = () => eq($('#view').scrollHeight - $('#view').clientHeight, 0);
     await check("updated, with the log and timer intact", """
       navVisible(); has('.actions', 'Stop left'); has('#status', 'pumped 120 ml');
       await tap('[data-nav=settings]'); has('#view', 'Version next');
+      """)
+    await check("old address: the chip opens the moving steps and moves nothing", """
+      await tap('[data-nav=home]'); has('.chip', 'We’re moving'); noScroll();
+      const spot = () => Math.round($('#status').getBoundingClientRect().top), before = spot();
+      $('.chip').style.display = 'none'; eq(spot(), before); $('.chip').style.display = '';
+      """)
+    await shot("moving-home")
+    await check("old address: moving steps", """
+      await tap('[data-act=moving]'); has('#moving', 'new address'); has('#moving', 'Export backup');
+      eq($('#moving a').href.startsWith('https://'), true); eq(text('#view').includes('Add to Home Screen'), false);
+      """)
+    await shot("moving-settings")
+    await check("an exported log arrives whole in an empty app", """
+      const { openDb } = await import('/js/db.js'), { toBackup } = await import('/js/backup.js');
+      const db = await openDb(), before = await db.all(), file = JSON.parse(toBackup(before));
+      eq(before.length > 5, true); await db.apply({ del: before.map((e) => e.id) });
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange')); await nap(500);
+      await tap('[data-nav=settings]'); has('#view', 'Entries: 0.'); await importFile(file);
+      has('#view', `Entries: ${before.length}.`);
+      const flat = (list) => JSON.stringify(list.map((e) => JSON.stringify(Object.entries(e).sort())).sort());
+      eq(flat(await db.all()), flat(before)); db.close();
       """)
     await check("no script errors", "eq(JSON.stringify(errs), '[]');")
     finish()

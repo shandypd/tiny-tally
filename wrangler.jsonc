@@ -1,0 +1,9 @@
+// Cloudflare serves this folder as plain files. There is nothing to build.
+{
+  "name": "tiny-tally",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Each address keeps its own log, so there is only one.
+  "preview_urls": false,
+  "assets": { "directory": "./" }
+}

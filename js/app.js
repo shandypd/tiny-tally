@@ -5,9 +5,12 @@ import { icon } from './icons.js';
 import { trendsHtml, bindCharts } from './trends-view.js';
 
 // Must match VERSION in sw.js; tests.html checks this.
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 const PRESETS = [30, 60, 90, 120, 150, 180];
 const BACKUP_EVERY = 7 * L.DAY;
+const MOVING = L.isOldHost(location.hostname);
+const NEW_ADDRESS = 'https://tiny-tally.shandypd.workers.dev/';
+const OLD_CLOSES = '12 January 2027';
 const TYPES = { bottle: 'Bottle', pump: 'Pump', nursing: 'Nursing', diaper: 'Diaper', weight: 'Weight' };
 
 // History filters. Weights show under All only; pumping is not a feed.
@@ -182,6 +185,7 @@ function notice() {
   const chip = (act, text, label = text) =>
     `<button class="chip" data-act="${act}" aria-label="${label}"><span>${text}</span></button>`;
   if (updateReady) return chip('reload', 'Update ready', 'Update ready: reload');
+  if (MOVING) return chip('moving', 'We’re moving', 'We’re moving: how to move your log');
   if (!isInstalled() && !sessionStorage.getItem('hideInstall')) return chip('install-first', 'Install first', 'Install before logging');
   if (events.length && Date.now() - (lastBackup() || events[0].start) > BACKUP_EVERY) {
     return chip('export', 'Back up', lastBackup() ? 'Back up: last backup was over a week ago' : 'Back up: no backup yet');
@@ -289,9 +293,24 @@ function installHtml() {
     ${installPrompt ? '<button class="primary" data-act="install">Install</button>' : ''}`;
 }
 
+function movingHtml() {
+  return `<section class="card" id="moving"><h2>We’re moving</h2>
+    <p>Tiny Tally has a new address. This one closes on ${OLD_CLOSES}.</p>
+    <p><a href="${NEW_ADDRESS}" target="_blank" rel="noopener">${NEW_ADDRESS.slice(8, -1)}</a></p>
+    <p class="muted">Your log does not move by itself. To bring it along:</p>
+    <ol><li>Stop the nursing timer if it is running.</li>
+    <li>Export a backup and save the file on this phone or in your cloud storage.</li>
+    <li>Open the new address in Safari on iPhone, or Chrome on Android, and add it to your home screen.</li>
+    <li>Open the new app from your home screen. In its Settings, tap Import backup and pick the file.</li>
+    <li>Check that it shows ${events.length} ${events.length === 1 ? 'entry' : 'entries'}, then log only there.</li></ol>
+    <button class="primary" data-act="export">Export backup</button>
+    <button data-act="copy-address">Copy new address</button></section>`;
+}
+
 function settingsHtml() {
   const last = lastBackup();
   return `<h1>Settings</h1><div class="stack settings">
+    ${MOVING ? movingHtml() : ''}
     <section class="card"><h2>Backup</h2>
       <p class="muted">Your log is stored only on this device. Save a copy somewhere else regularly.</p>
       <p class="muted">Last backup: ${last ? `${date(last)}, ${time(last)}` : 'never'}. Entries: ${events.length}.</p>
@@ -301,7 +320,7 @@ function settingsHtml() {
       <div class="seg" role="group" aria-label="Appearance">${[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([value, name]) =>
         `<button data-act="theme" data-theme-choice="${value}" aria-pressed="${theme.get() === value}">${name}</button>`).join('')}</div>
       <p class="muted">Auto follows your phone.</p></section>
-    <section class="card"><h2>Install</h2>${installHtml()}</section>
+    ${MOVING ? '' : `<section class="card"><h2>Install</h2>${installHtml()}</section>`}
     <section class="card"><h2>Version</h2>
       <p class="muted">Version ${APP_VERSION}. ${updateReady ? 'A newer version is ready.' : 'Updates download automatically.'}</p>
       ${updateReady ? '<button class="primary" data-act="reload">Reload to update</button>' : ''}</section></div>`;
@@ -587,6 +606,13 @@ const actions = {
   export: doExport,
   import: () => $('#file').click(),
   install,
+  moving: () => go('settings'),
+  'copy-address': async () => {
+    try {
+      await navigator.clipboard.writeText(NEW_ADDRESS);
+      toast('Address copied');
+    } catch { toast('Could not copy. Press and hold the address instead.'); }
+  },
   reload: () => location.reload(),
   // Offered once per visit, so that the backup reminder is not hidden behind it.
   'install-first': () => {

@@ -16,6 +16,9 @@ export const sideName = (side) => (side === 'L' ? 'Left' : 'Right');
 export const MILKS = { breast: 'Breast milk', formula: 'Formula' };
 export const PUMP_SIDES = { B: 'Both', L: 'Left', R: 'Right' };
 
+/** The app is moving from GitHub Pages. Logs stay with the address they were made at. */
+export const isOldHost = (host) => host === 'shandypd.github.io';
+
 const byStart = (a, b) => a.start - b.start;
 
 export function latest(events, test) {

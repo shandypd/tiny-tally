@@ -33,6 +33,9 @@ test('switching sides is one feed, a later feed is another', () => {
 });
 test('a bottle right after nursing is its own feed', () =>
   eq(L.feedSessions([nurse(at(5, 8), 10), bottle(at(5, 8, 12))]).length, 2));
+test('only the old address shows the moving notice', () =>
+  eq(['shandypd.github.io', 'someone.github.io', 'tiny-tally.shandypd.workers.dev', 'localhost'].map(L.isOldHost),
+    [true, false, false, false]));
 test('daily totals', () => {
   const list = [bottle(at(5, 1), 60), bottle(at(5, 9), 90), nurse(at(5, 12), 20),
     diaper(at(5, 3), true, false), diaper(at(5, 4), true, true), bottle(at(6, 1), 500)];

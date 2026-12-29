@@ -1,0 +1,9 @@
+# Files that Cloudflare must not publish, including any exported backups. Everything else here is part of the app.
+.*
+node_modules
+README.md
+tests
+tests.html
+tiny-tally-*.json
+tiny-tally-*.txt
+wrangler.jsonc

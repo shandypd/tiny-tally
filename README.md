@@ -12,15 +12,19 @@ On a Mac, `tests/run.sh` runs those tests plus a scripted walkthrough of the app
 There is nothing to build or install. Phones need HTTPS for offline use, so test on a phone
 after deploying.
 
-## Deploy to GitHub Pages
+## Deploy to Cloudflare
 
-1. Create a GitHub repository named `tiny-tally`. With a free account it must be public.
-   It holds only code, never log entries.
-2. Push the `main` branch.
-3. In the repository, open Settings > Pages, choose "Deploy from a branch", then `main` and `/ (root)`.
-4. Open `https://<username>.github.io/tiny-tally/` on the phone.
+The live app is at https://tiny-tally.shandypd.workers.dev. Cloudflare serves this folder as it is.
+`wrangler.jsonc` names the site and `.assetsignore` lists what is not published.
 
-Entries are tied to that address. Export a backup before renaming or moving the site.
+1. In Cloudflare, open Workers & Pages and create an application from this repository.
+2. Choose `main` as the production branch and leave the build command empty.
+3. Leave Web Analytics off. Each push to `main` then updates the live app.
+
+Entries are tied to the address. Export a backup before renaming or moving the site.
+
+The old address, https://shandypd.github.io/tiny-tally/, shows how to move a log and closes on
+12 January 2027. Do not replace it with a redirect: that could cut people off from their logs.
 
 **Every release:** change `VERSION` in `sw.js` and `APP_VERSION` in `js/app.js` to the same new
 number, otherwise phones keep the old files. `tests.html` checks that they match. The app looks

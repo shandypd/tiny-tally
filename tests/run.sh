@@ -14,7 +14,21 @@ trap 'exit 1' INT TERM
 mkdir "$tmp/site"
 (cd "$root" && cp -R index.html tests.html styles.css sw.js manifest.webmanifest js icons "$tmp/site/")
 swiftc -o "$tmp/ui" "$root/tests/ui.swift"
-python3 -m http.server "$port" --bind 127.0.0.1 -d "$tmp/site" >"$tmp/server.log" 2>&1 &
+# Like the live host, redirects index.html to the folder.
+cat >"$tmp/server.py" <<'EOF'
+import functools, http.server, sys
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split('?')[0] != '/index.html':
+            return super().do_GET()
+        self.send_response(307)
+        self.send_header('Location', '/')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+handler = functools.partial(Handler, directory=sys.argv[2])
+http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), handler).serve_forever()
+EOF
+python3 "$tmp/server.py" "$port" "$tmp/site" >"$tmp/server.log" 2>&1 &
 server=$!
 sleep 1
 kill -0 "$server" 2>/dev/null || { echo "Port $port is in use. Try PORT=8777 tests/run.sh"; exit 1; }
